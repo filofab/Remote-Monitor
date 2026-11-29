@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PI5 · Configurazione</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1c2128; --muted: #5d6673; --line: #dde1e6;
+    --accent: #2f6fde; --accent-text: #ffffff; --ok: #1f8a4c; --warn: #b26a00; --bad: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1419; --card: #182029; --text: #e6e9ed; --muted: #9aa5b1; --line: #2a3441;
+      --accent: #5b93f0; --accent-text: #0f1419; --ok: #5fcf8a; --warn: #f0b45b; --bad: #f07a6e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 16px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 16px; margin-bottom: 14px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+  input, select { width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px;
+                  border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  input[type=checkbox] { width: auto; margin-right: 8px; }
+  .check { display: flex; align-items: center; color: var(--text); font-size: 16px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .status { font-size: 18px; font-weight: 600; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .item { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+          padding: 10px 0; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item .name { font-weight: 600; overflow-wrap: anywhere; }
+  .callout { background: var(--warn); color: #111; border-radius: 8px; padding: 12px; margin-top: 10px;
+             font-weight: 600; }
+  .hidden { display: none !important; }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 608px; margin: 0 auto;
+           padding: 12px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
+</style>
+</head>
+<body>
+<main>
+  <h1>PI5 · Secondo schermo</h1>
+
+  <section id="login">
+    <h2>Accesso</h2>
+    <p class="muted">Inserisci il PIN mostrato sullo schermo del Raspberry.</p>
+    <form id="loginForm">
+      <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="PIN a 6 cifre">
+      <div class="row"><button class="primary" type="submit">Entra</button></div>
+    </form>
+  </section>
+
+  <div id="app" class="hidden">
+    <section>
+      <h2>Stato</h2>
+      <div id="status" class="status"></div>
+      <div id="net" class="muted"></div>
+      <div id="callout" class="callout hidden"></div>
+      <div id="error" class="muted bad"></div>
+      <div class="row">
+        <button class="primary" data-post="/api/stream/start">Avvia / riconnetti</button>
+        <button data-post="/api/stream/stop">Ferma lo stream</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>PC</h2>
+      <label for="host">PC da usare</label>
+      <select id="host"></select>
+      <label for="pairAddr">Abbina un nuovo PC (indirizzo IP o nome)</label>
+      <input id="pairAddr" placeholder="es. 192.168.1.50 oppure NOME-PC.local" autocapitalize="off">
+      <div class="row"><button id="pairBtn">Abbina</button></div>
+      <p class="muted">Sul PC serve Apollo. Il PIN va inserito nella scheda <b>PIN Pairing</b>, non in OTP Pairing.</p>
+    </section>
+
+    <section>
+      <h2>Video</h2>
+      <label for="resolution">Risoluzione</label>
+      <select id="resolution"></select>
+      <label for="fps">Fotogrammi al secondo (cambia anche la frequenza del monitor)</label>
+      <select id="fps"></select>
+      <label for="bitrate">Bitrate: <span id="bitrateVal"></span> Mbps</label>
+      <input id="bitrate" type="range" min="5" max="150" step="5">
+      <label class="check"><input type="checkbox" id="vsync">V-Sync (niente righe orizzontali, un po' più di latenza)</label>
+      <label class="check"><input type="checkbox" id="frame_pacing">Frame pacing (movimento più regolare)</label>
+    </section>
+
+    <section>
+      <h2>Audio</h2>
+      <select id="audio">
+        <option value="auto">Automatico: sul Pi se è collegato un audio Bluetooth</option>
+        <option value="pc">Sempre sul PC</option>
+        <option value="pi">Sempre sul Pi</option>
+      </select>
+      <p id="audioNow" class="muted"></p>
+      <div class="row"><button class="primary" id="saveBtn">Salva e applica</button></div>
+    </section>
+
+    <section>
+      <h2>Bluetooth</h2>
+      <p class="muted">Metti il dispositivo in modalità abbinamento, poi premi Cerca.</p>
+      <div class="row"><button id="btScan">Cerca dispositivi</button></div>
+      <div id="btList"></div>
+    </section>
+
+    <section>
+      <h2>Wi-Fi</h2>
+      <div class="row"><button id="wifiScan">Cerca reti</button></div>
+      <div id="wifiList"></div>
+      <form id="wifiForm" class="hidden">
+        <label for="wifiPass">Password per <b id="wifiSsid"></b></label>
+        <input id="wifiPass" type="password" autocomplete="off">
+        <div class="row"><button class="primary" type="submit">Collegati</button></div>
+      </form>
+      <p id="wifiResult" class="muted"></p>
+    </section>
+
+    <section>
+      <h2>Sistema</h2>
+      <div class="row">
+        <button id="desktopBtn">Apri il desktop GNOME (manutenzione)</button>
+        <button id="rebootBtn" class="danger">Riavvia il Pi</button>
+      </div>
+    </section>
+  </div>
+</main>
+<div id="toast" class="hidden"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let data = null, formDirty = false, wifiTarget = null;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), 4000);
+}
+
+async function post(path, body = {}) {
+  const r = await fetch(path, { method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-PI5": "1" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { showLogin(); throw new Error("Serve il PIN"); }
+  if (!r.ok) throw new Error(j.error || "Errore");
+  return j;
+}
+
+function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
+
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await post("/api/login", { pin: $("pin").value.trim() }); $("pin").value = ""; await refresh(); }
+  catch (err) { toast(err.message); }
+};
+
+function fillSelect(sel, values, current, label = (v) => v) {
+  if (sel.options.length !== values.length) {
+    sel.replaceChildren(...values.map((v) => { const o = document.createElement("option");
+      o.value = v; o.textContent = label(v); return o; }));
+  }
+  sel.value = String(current);
+}
+
+function render() {
+  const s = data.state, cfg = data.settings;
+  $("status").textContent = s.message || "";
+  $("status").className = "status " + (s.mode === "streaming" ? "ok" : "warn");
+  $("net").textContent = s.hotspot ? `Hotspot attivo (${s.ssid}) · IP ${s.ip || "-"}`
+                                   : `Wi-Fi: ${s.ssid || "non collegato"} · IP ${s.ip || "-"}`;
+  let call = "";
+  if (s.pairing && s.pairing.status === "waiting")
+    call = `Su ${s.pairing.hostname}: Apollo → scheda PIN Pairing (non OTP) → PIN ${s.pairing.pin}`;
+  else if (s.bt_code) call = `Digita ${s.bt_code} sulla tastiera Bluetooth e premi Invio`;
+  $("callout").textContent = call; $("callout").classList.toggle("hidden", !call);
+  let err = s.last_error ? "Ultimo errore: " + s.last_error : "";
+  if (s.pairing && s.pairing.status === "failed") err = "Abbinamento non riuscito: riprova.";
+  if (s.pairing && s.pairing.status === "ok") err = "";
+  $("error").textContent = err;
+
+  const paired = data.hosts.filter((h) => h.paired).map((h) => h.name);
+  if (!paired.includes(cfg.host)) paired.push(cfg.host);
+  if (!formDirty) {
+    fillSelect($("host"), paired, cfg.host);
+    fillSelect($("resolution"), data.choices.resolution, cfg.resolution);
+    fillSelect($("fps"), data.choices.fps, cfg.fps, (v) => `${v} fps`);
+    $("bitrate").value = Math.round(cfg.bitrate / 1000); $("bitrateVal").textContent = $("bitrate").value;
+    $("vsync").checked = cfg.vsync; $("frame_pacing").checked = cfg.frame_pacing;
+    $("audio").value = cfg.audio;
+  }
+  $("audioNow").textContent = data.audio_on_pi === null ? "" :
+    "Nello stream attuale l'audio esce " + (data.audio_on_pi ? "dal Pi." : "dal PC.");
+
+  const bt = data.bluetooth;
+  $("btScan").textContent = bt.discovering ? "Ricerca in corso..." : "Cerca dispositivi";
+  $("btScan").disabled = bt.discovering;
+  $("btList").replaceChildren(...bt.devices.map((d) => {
+    const row = document.createElement("div"); row.className = "item";
+    const info = document.createElement("div");
+    const name = document.createElement("div"); name.className = "name"; name.textContent = d.name;
+    const sub = document.createElement("div"); sub.className = "muted";
+    sub.textContent = d.busy ? d.busy.replace("pairing", "Abbinamento...").replace("connecting", "Collegamento...")
+                    : d.connected ? "Collegato" : d.paired ? "Abbinato" : "Disponibile";
+    info.append(name, sub);
+    const btns = document.createElement("div"); btns.className = "row";
+    const add = (text, action, cls) => { const b = document.createElement("button"); b.textContent = text;
+      if (cls) b.className = cls; b.onclick = () => post("/api/bt/" + action, { address: d.address })
+        .then(refresh).catch((e) => toast(e.message)); btns.append(b); };
+    if (!d.paired) add("Abbina", "pair", "primary");
+    else if (!d.connected) add("Collega", "connect");
+    else add("Scollega", "disconnect");
+    if (d.paired) add("Rimuovi", "remove", "danger");
+    row.append(info, btns); return row;
+  }));
+
+  const w = s.wifi_result;
+  $("wifiResult").textContent = w ? (w.ok ? `Collegato a ${w.ssid}.` : `Non collegato a ${w.ssid}: ${w.message}`) : "";
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/status", { credentials: "same-origin" });
+    if (r.status === 401) return showLogin();
+    data = await r.json();
+    $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+    render();
+  } catch (e) { /* il Pi puo' cambiare rete: riprova al giro dopo */ }
+}
+
+["host", "resolution", "fps", "bitrate", "vsync", "frame_pacing", "audio"].forEach((id) =>
+  $(id).addEventListener("input", () => { formDirty = true;
+    if (id === "bitrate") $("bitrateVal").textContent = $("bitrate").value; }));
+
+$("saveBtn").onclick = async () => {
+  try {
+    await post("/api/settings", { host: $("host").value, resolution: $("resolution").value,
+      fps: Number($("fps").value), bitrate: Number($("bitrate").value) * 1000,
+      vsync: $("vsync").checked, frame_pacing: $("frame_pacing").checked, audio: $("audio").value });
+    formDirty = false; toast("Salvato: lo stream riparte con le nuove impostazioni."); refresh();
+  } catch (e) { toast(e.message); }
+};
+
+document.querySelectorAll("[data-post]").forEach((b) =>
+  b.onclick = () => post(b.dataset.post).then(refresh).catch((e) => toast(e.message)));
+
+$("pairBtn").onclick = async () => {
+  try { const r = await post("/api/pc/pair", { address: $("pairAddr").value.trim() });
+        toast(`PIN ${r.pin}: inseriscilo in Apollo, scheda PIN Pairing.`); refresh(); }
+  catch (e) { toast(e.message); }
+};
+
+$("btScan").onclick = () => post("/api/bt/discover").then(refresh).catch((e) => toast(e.message));
+
+$("wifiScan").onclick = async () => {
+  $("wifiScan").disabled = true;
+  try {
+    const r = await post("/api/wifi/scan");
+    $("wifiList").replaceChildren(...r.networks.map((n) => {
+      const row = document.createElement("div"); row.className = "item";
+      const name = document.createElement("div"); name.className = "name";
+      name.textContent = `${n.ssid} · ${n.signal}%${n.secure ? "" : " · aperta"}`;
+      const b = document.createElement("button"); b.textContent = "Scegli";
+      b.onclick = () => { wifiTarget = n; $("wifiSsid").textContent = n.ssid;
+        $("wifiForm").classList.remove("hidden"); $("wifiPass").focus(); };
+      row.append(name, b); return row;
+    }));
+  } catch (e) { toast(e.message); }
+  $("wifiScan").disabled = false;
+};
+
+$("wifiForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!wifiTarget) return;
+  try { await post("/api/wifi/connect", { ssid: wifiTarget.ssid, password: $("wifiPass").value });
+        $("wifiPass").value = ""; $("wifiForm").classList.add("hidden");
+        toast("Collegamento in corso. Se il Pi lascia l'hotspot, ricollegati al tuo Wi-Fi."); }
+  catch (err) { toast(err.message); }
+};
+
+$("desktopBtn").onclick = () => confirm("Chiudere il kiosk e aprire il desktop GNOME sul Pi?") &&
+  post("/api/system/desktop").then(() => toast("Avvio del desktop...")).catch((e) => toast(e.message));
+$("rebootBtn").onclick = () => confirm("Riavviare il Raspberry?") &&
+  post("/api/system/reboot").then(() => toast("Riavvio...")).catch((e) => toast(e.message));
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

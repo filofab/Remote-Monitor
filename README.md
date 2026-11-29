@@ -1,1 +1,112 @@
 # Remote-monitor
+
+Un Raspberry Pi 5 con un monitor collegato diventa un **secondo schermo esteso** di un PC Windows,
+via rete. Windows lo vede come un monitor vero: ci trascini le finestre e lo imposti nelle
+Impostazioni schermo come qualsiasi altro.
+
+- **Sul PC**: [Apollo](https://github.com/ClassicOldSong/Apollo) (fork di Sunshine) crea un monitor
+  virtuale alla risoluzione e frequenza del Pi, lo codifica in HEVC con la GPU e lo trasmette.
+  Installazione e impostazioni: [`windows/README.md`](windows/README.md).
+- **Sul Pi**: un kiosk senza desktop avvia [Moonlight](https://moonlight-stream.org) a tutto schermo,
+  con decodifica HEVC hardware. Se qualcosa non va, mostra una schermata con QR code e una pagina di
+  configurazione da usare dal telefono.
+
+Misure su Wi-Fi 5 GHz, 1920x1080 a 120 Hz: latenza di rete 2 ms, frame persi 0,03%,
+decodifica 2 ms per frame, Moonlight al 5-13% di un core.
+
+## Come si comporta il Pi
+
+1. All'avvio aspetta fino a 30 s una rete Wi-Fi con internet.
+2. Se non la trova, accende l'hotspot **PI5-Setup**. Sullo schermo compaiono due QR: uno per entrare
+   nella rete del Pi e uno per aprire la pagina di configurazione.
+3. Appena il PC risponde, parte lo stream dell'app **Virtual Display** di Apollo. Se la connessione
+   cade, o il PC si spegne e si riaccende, riprova da solo.
+4. Se chiudi lo stream con **Ctrl+Alt+Shift+Q**, non riparte finché non premi *Riconnetti*
+   (sullo schermo, con Invio, o dalla pagina). **Ctrl+Alt+Shift+S** mostra le statistiche.
+
+### Pagina di configurazione
+
+`http://pi5.local:8080/`, oppure `http://10.42.0.1:8080/` dall'hotspot. Si entra con il PIN a
+6 cifre mostrato sullo schermo del Pi, nuovo a ogni avvio. La pagina permette di:
+
+- scegliere il PC e abbinarne uno nuovo (il PIN va nella scheda **PIN Pairing** di Apollo, non in
+  OTP Pairing);
+- impostare risoluzione, fps (cambia anche la frequenza del monitor), bitrate, V-Sync, frame pacing;
+- scegliere dove esce l'audio: sul PC, sul Pi, o *automatico* (sul Pi quando sono collegate cuffie o
+  casse Bluetooth);
+- abbinare tastiere, mouse e cuffie Bluetooth (tastiera e mouse comandano il PC tramite Moonlight);
+- collegare il Pi a un'altra rete Wi-Fi;
+- aprire il desktop GNOME per manutenzione, o riavviare il Pi.
+
+## Requisiti
+
+- Raspberry Pi 5 con Ubuntu 26.04 desktop (GNOME, NetworkManager, BlueZ, PipeWire, Avahi).
+  Il Pi 5 decodifica in hardware **solo HEVC 8 bit**: niente H.264 hardware, HDR o YUV 4:4:4.
+- PC Windows 10/11 con GPU in grado di codificare HEVC (NVIDIA, AMD o Intel Quick Sync).
+- Rete locale, meglio Wi-Fi a 5 GHz o un cavo diretto tra Pi e PC.
+
+## Installazione sul Pi
+
+```bash
+git clone https://github.com/filofab/Remote-monitor.git ~/pi5-kiosk
+sudo ~/pi5-kiosk/install.sh
+```
+
+`install.sh` installa `cage`, `wlr-randr`, `python3-qrcode`, `tmux`, Flatpak e Moonlight, poi:
+
+- crea i servizi `pi5-kiosk` (il kiosk) e `pi5-desktop` (torna a GNOME);
+- disattiva il risparmio energetico del Wi-Fi, che causa scatti nello stream;
+- aggiunge una regola polkit che permette all'utente **solo** di passare tra kiosk e desktop;
+- dal riavvio successivo avvia il kiosk al posto di GNOME (che resta installato).
+
+Prima del primo stream abbina il PC: dalla pagina di configurazione, oppure da GNOME con
+`flatpak run com.moonlight_stream.Moonlight pair <ip-del-pc>`.
+
+Per tornare a GNOME all'avvio: `sudo ~/pi5-kiosk/uninstall.sh`. Per passarci al volo:
+`systemctl start pi5-desktop.service` (e `systemctl start pi5-kiosk.service` per tornare).
+
+### Manutenzione da remoto con Claude Code (facoltativa)
+
+`system/claude-pi5.service` tiene attiva una sessione [Claude Code](https://code.claude.com)
+con Remote Control, raggiungibile da claude.ai o dall'app. Il contesto per Claude è in `CLAUDE.md`.
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash      # poi login con `claude`
+cd ~/pi5-kiosk && claude remote-control --name PI5   # una volta, per le conferme
+cp system/claude-pi5.service ~/.config/systemd/user/
+systemctl --user enable --now claude-pi5.service
+```
+
+## Sicurezza
+
+- La pagina esegue solo azioni predefinite, con argomenti validati e senza shell; non legge file di
+  Claude né credenziali.
+- Serve il PIN mostrato sullo schermo; dopo 5 tentativi sbagliati si blocca per un minuto.
+  Le richieste che modificano qualcosa vogliono un'intestazione dedicata e un cookie
+  `SameSite=Strict`, così un altro sito aperto sul telefono non può comandare il Pi.
+- L'hotspot usa WPA2 con una password casuale generata al primo avvio
+  (`~/.config/pi5-kiosk/config.json`).
+
+## Problemi noti e soluzioni
+
+- **Lo stream mostra una copia dello schermo del PC, non il monitor esteso**: alla prima connessione
+  Windows può mettere il monitor in duplicazione. Premi Win+P → *Estendi*, poi riavvia il servizio
+  Apollo una volta.
+- **"Disabling V-sync because refresh rate limit exceeded"** nel log: il monitor va a 119,98 Hz
+  contro i 120 fps richiesti. Non è un errore.
+- **cage 0.2.1**: la schermata non deve chiamare `fullscreen()` (crash di cage) e Moonlight va
+  avviato in modalità `borderless`; con `fullscreen` perde la decodifica hardware.
+- Log del kiosk: `journalctl -u pi5-kiosk -f`.
+
+## Struttura
+
+| Percorso | Contenuto |
+|---|---|
+| `app/` | kiosk in Python: controller, schermata GTK 4 con QR, pagina web, Bluetooth (BlueZ D-Bus), Wi-Fi (nmcli) |
+| `web/index.html` | pagina di configurazione |
+| `system/` | servizi systemd, regola polkit, configurazione NetworkManager |
+| `tools/` | stream da GNOME (`secondo-schermo.sh`) e profilo per il cavo diretto (`rete-diretta.sh`) |
+| `windows/` | installazione e verifica di Apollo sul PC |
+| `CLAUDE.md` | note tecniche per la sessione Claude di manutenzione |
+
+Licenza: [MIT](LICENSE).

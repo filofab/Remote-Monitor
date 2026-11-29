@@ -1,0 +1,12 @@
+// PI5: l'utente del kiosk puo' solo passare dal kiosk al desktop GNOME e viceversa.
+// Nessun altro permesso: per tutto il resto serve ancora la password.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "@USER@") {
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        if ((unit == "pi5-kiosk.service" || unit == "pi5-desktop.service") &&
+            (verb == "start" || verb == "restart")) {
+            return polkit.Result.YES;
+        }
+    }
+});

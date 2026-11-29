@@ -1,0 +1,111 @@
+"""PI5: il Raspberry come secondo schermo del PC (avviato da cage nel kiosk)."""
+import sys
+import threading
+import time
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk
+
+import network
+from config import Config, State
+from controller import Controller
+from screen import StatusWindow
+from web import Api, make_server, set_display_refresh
+
+MDNS_NAME = "pi5.local"
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+class MdnsAlias:
+    """Pubblica pi5.local via Avahi, aggiornandolo quando cambia l'IP."""
+
+    def __init__(self):
+        self.group = None
+        self.ip = None
+        try:
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        except GLib.Error:
+            self.bus = None
+
+    def _call(self, path, iface, method, args=None, rtype=None):
+        return self.bus.call_sync("org.freedesktop.Avahi", path, iface, method, args,
+                                  GLib.VariantType(rtype) if rtype else None,
+                                  Gio.DBusCallFlags.NONE, 5000, None)
+
+    def update(self, ip):
+        if not self.bus or ip == self.ip:
+            return self.ip is not None
+        try:
+            if self.group is None:
+                self.group = self._call("/", "org.freedesktop.Avahi.Server", "EntryGroupNew",
+                                        rtype="(o)").unpack()[0]
+            else:
+                self._call(self.group, "org.freedesktop.Avahi.EntryGroup", "Reset")
+            if ip:
+                # flag 16 = AVAHI_PUBLISH_NO_REVERSE: il PTR dell'IP e' gia' del nome principale
+                self._call(self.group, "org.freedesktop.Avahi.EntryGroup", "AddAddress",
+                           GLib.Variant("(iiuss)", (-1, 0, 16, MDNS_NAME, ip)))
+                self._call(self.group, "org.freedesktop.Avahi.EntryGroup", "Commit")
+            self.ip = ip
+            log(f"mDNS: {MDNS_NAME} -> {ip}")
+        except GLib.Error as e:
+            log(f"mDNS non disponibile: {e.message}")
+            self.bus = None
+        return self.ip is not None
+
+
+def main():
+    config = Config()
+    state = State()
+    log(f"avvio; PIN della pagina: {state.web_pin}")
+
+    try:
+        from bt import Bluetooth
+        bluetooth = Bluetooth(state)
+    except Exception as e:
+        log(f"Bluetooth non disponibile: {e!r}")
+        bluetooth = None
+
+    controller = Controller(config, state, log)
+    controller.dry_run = "--no-stream" in sys.argv
+    api = Api(config, state, controller, bluetooth, log)
+    port = config["web_port"]
+    server = make_server(api, port)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log(f"pagina di configurazione sulla porta {port}")
+
+    mdns = MdnsAlias()
+    page = {"url": None}
+
+    def refresh_url():
+        ip = network.lan_ip()
+        named = mdns.update(ip) and not state.get("hotspot")
+        host = MDNS_NAME if named else ip
+        page["url"] = f"http://{host}:{port}/" if host else None
+        return True
+
+    refresh_url()
+    GLib.timeout_add_seconds(5, refresh_url)
+
+    set_display_refresh(config["fps"], log)
+    threading.Thread(target=controller.run, daemon=True).start()
+
+    app = Gtk.Application(application_id="it.pi5.kiosk", flags=Gio.ApplicationFlags.NON_UNIQUE)
+
+    def on_activate(app):
+        win = StatusWindow(app, config, state, controller, lambda: page["url"])
+        # niente fullscreen(): cage riempie gia' lo schermo, e la richiesta fatta prima
+        # che la finestra sia mappata manda in crash cage 0.2.1 (assert in wlr_xdg_surface)
+        win.present()
+
+    app.connect("activate", on_activate)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

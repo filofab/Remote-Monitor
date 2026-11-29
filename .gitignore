@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.tmp
+*.log
+# note e impostazioni di questa installazione
+CLAUDE.local.md
+.claude/settings.local.json

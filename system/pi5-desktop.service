@@ -1,0 +1,8 @@
+[Unit]
+Description=PI5: chiude il kiosk e apre il desktop GNOME (manutenzione)
+Conflicts=pi5-kiosk.service
+After=pi5-kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start gdm.service

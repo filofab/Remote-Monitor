@@ -1,0 +1,15 @@
+[Unit]
+Description=Claude Code "PI5" con Remote Control (manutenzione da remoto)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+WorkingDirectory=%h/pi5-kiosk
+ExecStart=/usr/bin/tmux new-session -d -s pi5 -c %h/pi5-kiosk "while true; do %h/.local/bin/claude remote-control --name PI5; sleep 15; done"
+ExecStop=/usr/bin/tmux kill-session -t pi5
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
