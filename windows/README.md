@@ -2,6 +2,16 @@
 
 Il PC Windows fa da *host*. [Apollo](https://github.com/ClassicOldSong/Apollo) (un fork di Sunshine) crea un **monitor virtuale** con la risoluzione e la frequenza chieste dal Pi, poi lo trasmette in HEVC a Moonlight. Per Windows è un normale secondo monitor, in modalità estesa. Il monitor virtuale compare quando parte lo stream e sparisce quando finisce.
 
+## Script
+
+| Script | A cosa serve |
+|---|---|
+| `installa-apollo-nuovo-pc.ps1` | installa e configura Apollo su un PC nuovo (`-SoloVerifica` per la sola diagnosi) |
+| `imposta-gpu-apollo.ps1` | sceglie la GPU usata da Apollo (`-Gpu intel`, `nvidia` o `auto`) |
+| `configura-rete-diretta.ps1` | prepara la scheda di rete per il cavo diretto col Pi (`-SoloVerifica` per la sola diagnosi) |
+
+Tutti chiedono da soli l'UAC, scrivono un log accanto a sé stessi (escluso da git) e non contengono dati personali.
+
 ## Requisiti
 
 - **Windows 10 o 11.** Il monitor virtuale di Apollo (driver SudoVDA) esiste solo su Windows.
@@ -91,6 +101,21 @@ Su un portatile con Intel UHD (Tiger Lake), che pilota lo schermo, e NVIDIA RTX 
 Per tornare indietro conviene `-Gpu intel` invece di `-Gpu auto`. Impostando esplicitamente la scheda Intel, Apollo riporta subito lì il monitor virtuale, senza riavviare il PC.
 
 Con Intel Quick Sync la latenza di elaborazione sul PC è di circa 9 ms, più che sufficiente per un secondo schermo. Prima di provare la GPU dedicata conviene valutare se il guadagno vale il tempo.
+
+## Cavo diretto (facoltativo)
+
+Al posto del Wi-Fi si può collegare il Pi al PC con un cavo ethernet, senza router in mezzo:
+
+- sul Pi: `tools/rete-diretta.sh` crea il profilo `pc-diretto` (10.10.10.2/24, senza gateway);
+- sul PC: `configura-rete-diretta.ps1` imposta 10.10.10.1/24 sulla scheda `Ethernet`, senza gateway né DNS, quindi internet resta sul Wi-Fi. Mette anche la velocità in autonegoziazione, disattiva il risparmio energetico della scheda e, appena c'è collegamento, imposta la rete come *Privata*. Per un'altra scheda usa `-Scheda "Nome"`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\configura-rete-diretta.ps1"
+```
+
+Poi in Moonlight sul Pi si usa il PC all'indirizzo `10.10.10.1`.
+
+> Nota: nelle prove lo script ha configurato la scheda senza errori, ma il cavo usato era guasto (LED della porta spenti), quindi il percorso completo col link attivo non è stato verificato. Se la velocità era forzata a 1 Gbps, l'autonegoziazione è il primo sospettato. Se il link manca anche dopo, il problema è il cavo o una porta.
 
 ## Frame rate
 

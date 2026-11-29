@@ -31,13 +31,17 @@ riavvio.
   (dati in `~/.var/app/com.moonlight_stream.Moonlight/`)
 
 ## Comandi utili
-- Log del kiosk: `journalctl -u pi5-kiosk -f`
+- Log del kiosk: `journalctl -b _COMM=python3 -f`. `journalctl -u pi5-kiosk` mostra solo le righe
+  di systemd: con `PAMName=login` pam_systemd sposta il processo nella session scope. All'avvio il
+  log contiene "avvio; PIN della pagina: NNNNNN".
 - Riavvia il kiosk: `systemctl restart pi5-kiosk` (permesso senza password dalla regola polkit)
 - Passa a GNOME per manutenzione: `systemctl start pi5-desktop.service`
   (dalla GNOME si torna al kiosk con `systemctl start pi5-kiosk.service`)
 - GNOME di nuovo all'avvio: `sudo ~/pi5-kiosk/uninstall.sh`; kiosk all'avvio: `sudo ~/pi5-kiosk/install.sh`
 - Prova dentro GNOME senza stream: `python3 app/main.py --windowed --no-stream`
-- Questa sessione: servizio utente `claude-pi5.service` (tmux, sessione `pi5`: `tmux attach -t pi5`)
+- Questa sessione: servizio utente `claude-pi5.service` (tmux, sessione `pi5`: `tmux attach -t pi5`).
+  Il servizio passa `--spawn=same-dir`: senza, `claude remote-control` al primo avvio resta fermo
+  sulla domanda "Spawn mode [1/2]" e la sessione risulta offline.
 
 ## Scelte tecniche e motivi
 - **HEVC 8 bit obbligatorio**: il Pi 5 decodifica in hardware solo HEVC (`hevc_v4l2request`,
@@ -53,6 +57,12 @@ riavvio.
   perché con `fullscreen` dentro cage EGL fallisce e ripiega sulla decodifica software.
 - Moonlight scrive "Quit event received" sia quando l'utente chiude sia quando il kiosk lo
   termina (SIGTERM): il controller distingue con `killed_by_us`.
+- **Capability ambient**: pam_systemd dà alla sessione del kiosk CAP_WAKE_ALARM nell'insieme ambient,
+  che passa a tutti i figli. `bwrap` (sandbox di Flatpak, non setuid) allora si rifiuta di partire
+  ("Unexpected capabilities but not setuid") e Moonlight esce con codice 1 dopo circa 3 s, prima di
+  contattare il PC: schermo nero. `app/main.py` chiama `prctl(PR_CAP_AMBIENT_CLEAR_ALL)` all'avvio,
+  prima di creare i thread. Quando Moonlight esce con errore, il controller scrive nel log le sue
+  ultime righe (`moonlight> ...`).
 - Wi-Fi: risparmio energetico disattivato (`/etc/NetworkManager/conf.d/99-pi5-wifi.conf`).
 - Audio "auto": sul Pi se l'uscita predefinita di PipeWire è Bluetooth (`wpctl inspect`),
   altrimenti resta sul PC; cambiando uscita lo stream riparte.
@@ -65,7 +75,17 @@ riavvio.
   (errore già successo).
 - Prima connessione su un PC nuovo: Windows può mettere il monitor in duplicazione e Apollo non
   trovare il nome del display in tempo → Win+P "Estendi", poi riavviare il servizio Apollo una volta.
-- Installazione e verifica del PC: `windows/` in questo repo (`installa-apollo-nuovo-pc.ps1`).
+- Installazione e verifica del PC: `windows/` in questo repo (`installa-apollo-nuovo-pc.ps1`,
+  con `-SoloVerifica` per la sola diagnosi). Scelta della GPU: `imposta-gpu-apollo.ps1`. Rete per il
+  cavo diretto: `configura-rete-diretta.ps1`.
+- Per riavviare Apollo si riavvia il servizio `ApolloService`: il pulsante Restart della web UI
+  in una prova non ha avuto effetto.
+- Su un portatile Intel + NVIDIA la GPU NVIDIA non ha funzionato (monitor virtuale mai creato sulla
+  scheda, "Failed to locate an output device", anche con Headless e riavvio). Si resta su Intel
+  Quick Sync (`hevc_qsv`, circa 9 ms di elaborazione sul PC).
+- Se lo stream non parte, prima di sospettare il PC: nel log di Apollo
+  (`C:\Program Files\Apollo\config\sunshine.log`) una richiesta del Pi compare come
+  "Display mode for client [...] requested to". Se manca, Moonlight si è fermato prima, sul Pi.
 
 ## Rete
 - Il PC si trova via mDNS come `<nome-pc>.local`, quindi l'IP DHCP può cambiare.

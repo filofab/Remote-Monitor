@@ -72,7 +72,7 @@ con Remote Control, raggiungibile da claude.ai o dall'app. Il contesto per Claud
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash      # poi login con `claude`
-cd ~/pi5-kiosk && claude remote-control --name PI5   # una volta, per le conferme
+cd ~/pi5-kiosk && claude remote-control --name PI5 --spawn=same-dir   # una volta, per le conferme
 cp system/claude-pi5.service ~/.config/systemd/user/
 systemctl --user enable --now claude-pi5.service
 ```
@@ -85,7 +85,12 @@ systemctl --user enable --now claude-pi5.service
   Le richieste che modificano qualcosa vogliono un'intestazione dedicata e un cookie
   `SameSite=Strict`, così un altro sito aperto sul telefono non può comandare il Pi.
 - L'hotspot usa WPA2 con una password casuale generata al primo avvio
-  (`~/.config/pi5-kiosk/config.json`).
+  (`~/.config/pi5-kiosk/config.json`, fuori dal repository).
+- Il PIN della pagina, quello di abbinamento e la password dell'hotspot sono generati a caso sul Pi:
+  nel repository non ci sono password, chiavi o dati della rete di casa. I dati specifici
+  dell'installazione stanno in `CLAUDE.local.md`, escluso da `.gitignore`.
+- La pagina è in HTTP semplice: PIN e password Wi-Fi viaggiano in chiaro sulla rete locale.
+  Usala dall'hotspot del Pi o da una rete di cui ti fidi.
 
 ## Problemi noti e soluzioni
 
@@ -94,9 +99,21 @@ systemctl --user enable --now claude-pi5.service
   Apollo una volta.
 - **"Disabling V-sync because refresh rate limit exceeded"** nel log: il monitor va a 119,98 Hz
   contro i 120 fps richiesti. Non è un errore.
+- **Schermo nero, Moonlight si chiude dopo 3 s con codice 1**: la sandbox di Flatpak (`bwrap`)
+  rifiuta di partire se il processo ha capability "ambient", che `pam_systemd` dà alla sessione del
+  kiosk. Il kiosk le azzera all'avvio (`prctl(PR_CAP_AMBIENT_CLEAR_ALL)` in `app/main.py`). Se si
+  ripresenta, il log mostra le righe `moonlight> ...` con l'errore vero.
+- **La sessione Claude "PI5" risulta offline**: `claude remote-control` al primo avvio chiede la
+  "Spawn mode" e resta fermo in attesa. Il servizio passa già `--spawn=same-dir`; su un'installazione
+  vecchia: `tmux send-keys -t pi5 1 Enter`.
 - **cage 0.2.1**: la schermata non deve chiamare `fullscreen()` (crash di cage) e Moonlight va
   avviato in modalità `borderless`; con `fullscreen` perde la decodifica hardware.
-- Log del kiosk: `journalctl -u pi5-kiosk -f`.
+- **GPU dedicata NVIDIA su un portatile Intel + NVIDIA**: in una prova reale Apollo non è riuscito a
+  creare il monitor virtuale sulla NVIDIA. Dettagli e come tornare indietro in
+  [`windows/README.md`](windows/README.md).
+- **Log del kiosk**: `journalctl -b _COMM=python3 -f`. Con `journalctl -u pi5-kiosk` si vedono solo
+  le righe di systemd, perché `pam_systemd` sposta il kiosk nella sessione di login. Il PIN della
+  pagina è nella riga "avvio; PIN della pagina", utile se lo schermo non lo mostra.
 
 ## Struttura
 
@@ -106,7 +123,7 @@ systemctl --user enable --now claude-pi5.service
 | `web/index.html` | pagina di configurazione |
 | `system/` | servizi systemd, regola polkit, configurazione NetworkManager |
 | `tools/` | stream da GNOME (`secondo-schermo.sh`) e profilo per il cavo diretto (`rete-diretta.sh`) |
-| `windows/` | installazione e verifica di Apollo sul PC |
+| `windows/` | lato PC: installazione e verifica di Apollo, scelta della GPU, rete per il cavo diretto |
 | `CLAUDE.md` | note tecniche per la sessione Claude di manutenzione |
 
 Licenza: [MIT](LICENSE).
