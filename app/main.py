@@ -1,4 +1,5 @@
 """PI5: il Raspberry come secondo schermo del PC (avviato da cage nel kiosk)."""
+import ctypes
 import sys
 import threading
 import time
@@ -59,7 +60,20 @@ class MdnsAlias:
         return self.ip is not None
 
 
+def drop_ambient_caps():
+    """pam_systemd (PAMName=login) da' alla sessione CAP_WAKE_ALARM nell'insieme ambient, che passa
+    a tutti i figli: bwrap di Flatpak, non setuid, rifiuta di partire ("Unexpected capabilities but
+    not setuid") e Moonlight esce con codice 1. Svuotarlo qui vale per ogni processo avviato dopo."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(47, 4, 0, 0, 0) != 0:      # PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL
+            log(f"impossibile togliere le capability ambient (errno {ctypes.get_errno()})")
+    except OSError as e:
+        log(f"impossibile togliere le capability ambient: {e}")
+
+
 def main():
+    drop_ambient_caps()
     config = Config()
     state = State()
     log(f"avvio; PIN della pagina: {state.web_pin}")

@@ -209,7 +209,7 @@ class Controller:
         def reader():
             in_stats = False
             for line in p.stdout:
-                # le righe utili finiscono nel log del kiosk (journalctl -u pi5-kiosk)
+                # le righe utili finiscono nel log del kiosk (journalctl -b _COMM=python3)
                 if line.startswith("Global video stats"):
                     in_stats = True
                 if in_stats or IMPORTANT_RE.search(line):
@@ -245,6 +245,11 @@ class Controller:
                 self._kill_stream()
 
         self.log(f"stream terminato (codice {p.returncode}, {time.monotonic() - started:.0f} s)")
+        if p.returncode and not self.killed_by_us:
+            # uscita con errore: le ultime righe di Moonlight spiegano il perche'
+            for line in log_tail[-15:]:
+                if line.strip() and "WoL packet" not in line:
+                    self.log("moonlight> " + line[:200])
         if self.restart_requested:
             self.restart_requested = False
             return
