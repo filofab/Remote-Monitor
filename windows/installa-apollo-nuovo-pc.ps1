@@ -72,7 +72,8 @@ foreach ($g in $gpus) {
 }
 if ($gpus.Count -gt 1) {
     Write-Warn 'PC con due GPU: Apollo userà quella che pilota lo schermo (di solito la integrata).'
-    Write-Info 'Per forzare la dedicata: Adapter Name = nome GPU + Headless Mode attiva, poi riavvio del PC.'
+    Write-Info 'Per provare la dedicata: imposta-gpu-apollo.ps1 -Gpu nvidia -Headless, poi riavvio del PC.'
+    Write-Info 'Su alcuni portatili non funziona: si torna indietro con imposta-gpu-apollo.ps1 -Gpu intel.'
 }
 
 # --- 2. Installazione

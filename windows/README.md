@@ -68,7 +68,29 @@ Porte usate: TCP 47984, 47989, 48010, più 47990 per la web UI, usata solo in lo
 ## PC con due GPU (portatili)
 
 - Senza altre impostazioni Apollo usa la GPU che pilota lo schermo, di solito quella integrata (per esempio `hevc_qsv` su Intel).
-- Per usare la GPU dedicata: *Adapter Name* = nome della GPU dedicata e **Headless Mode attiva**, poi riavvia il PC. È l'indicazione del README di Apollo. Consuma di più e di solito riduce un po' il tempo di codifica.
+- Per usare la GPU dedicata il README di Apollo dice di impostare *Adapter Name* = nome della GPU dedicata, attivare la **Headless Mode** e riavviare il PC.
+- Lo script `imposta-gpu-apollo.ps1` fa il cambio in un colpo solo: backup di `sunshine.conf`, impostazione di *Adapter Name* (ed eventualmente della Headless Mode), riavvio del servizio e controllo dell'encoder trovato.
+
+  ```powershell
+  # GPU dedicata NVIDIA, con Headless Mode (poi riavvia il PC)
+  powershell -NoProfile -ExecutionPolicy Bypass -File ".\imposta-gpu-apollo.ps1" -Gpu nvidia -Headless
+  # Ritorno alla GPU Intel, senza bisogno di riavviare
+  powershell -NoProfile -ExecutionPolicy Bypass -File ".\imposta-gpu-apollo.ps1" -Gpu intel
+  # Adapter Name vuoto, come dopo l'installazione
+  powershell -NoProfile -ExecutionPolicy Bypass -File ".\imposta-gpu-apollo.ps1" -Gpu auto
+  ```
+
+### Esperienza reale: NVENC su un portatile Intel + NVIDIA
+
+Su un portatile con Intel UHD (Tiger Lake), che pilota lo schermo, e NVIDIA RTX 3050 Laptop, **la GPU NVIDIA non ha funzionato**. Il problema si presentava sia con il solo *Adapter Name* sia con *Adapter Name* più Headless Mode e riavvio del PC:
+
+- il log ripeteva `Failed to locate an output device` e poi `Fatal: Unable to find display or encoder during startup`;
+- il monitor virtuale, anche quello temporaneo che Apollo crea per provare gli encoder, non compariva mai sulla scheda NVIDIA;
+- risultato: nessun encoder disponibile e niente stream finché non si torna alla GPU Intel.
+
+Per tornare indietro conviene `-Gpu intel` invece di `-Gpu auto`. Impostando esplicitamente la scheda Intel, Apollo riporta subito lì il monitor virtuale, senza riavviare il PC.
+
+Con Intel Quick Sync la latenza di elaborazione sul PC è di circa 9 ms, più che sufficiente per un secondo schermo. Prima di provare la GPU dedicata conviene valutare se il guadagno vale il tempo.
 
 ## Frame rate
 
