@@ -1,0 +1,4 @@
+# Log scritti dagli script accanto a sé stessi
+*.log
+# Backup di configurazione
+*.bak-*

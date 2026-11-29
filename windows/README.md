@@ -1,0 +1,97 @@
+# Parte Windows: Apollo
+
+Il PC Windows fa da *host*. [Apollo](https://github.com/ClassicOldSong/Apollo) (un fork di Sunshine) crea un **monitor virtuale** con la risoluzione e la frequenza chieste dal Pi, poi lo trasmette in HEVC a Moonlight. Per Windows è un normale secondo monitor, in modalità estesa. Il monitor virtuale compare quando parte lo stream e sparisce quando finisce.
+
+## Requisiti
+
+- **Windows 10 o 11.** Il monitor virtuale di Apollo (driver SudoVDA) esiste solo su Windows.
+- **Una GPU che codifica HEVC in hardware**: NVIDIA (NVENC), AMD (AMF) o Intel (Quick Sync).
+  Il Pi 5 decodifica in hardware **solo HEVC a 8 bit**: niente H.264 in hardware, niente HDR o 10 bit, niente 4:4:4.
+- **PC e Pi sulla stessa rete**: Wi-Fi a 5 GHz oppure cavo.
+
+## Installazione rapida
+
+Copia `installa-apollo-nuovo-pc.ps1` sul PC ed eseguilo da un PowerShell qualsiasi. La richiesta UAC compare da sola.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\installa-apollo-nuovo-pc.ps1"
+```
+
+Lo script:
+
+1. mostra le GPU e l'encoder HEVC atteso per ciascuna;
+2. se Apollo manca, scarica la **v0.4.6** dalla release ufficiale e ne controlla dimensione e SHA256 (`42b2aefaacb3474511517a56b96ee9f0517f30ac38b5dd2fda9fd5b478f5021a`). Poi apre l'installer, che installa anche il driver SudoVDA;
+3. controlla SudoVDA e segnala altri driver di monitor virtuale;
+4. imposta *Device configuration = "Activate the display automatically"*, dopo aver fatto un backup di `sunshine.conf`;
+5. controlla le regole del firewall e le crea solo se mancano;
+6. riavvia il servizio e verifica nel log che ci sia un encoder HEVC;
+7. mostra gli IP del PC e i passi manuali rimasti.
+
+Con `-SoloVerifica` lo script non modifica nulla, si limita a diagnosticare un PC già configurato. In questa modalità non servono i permessi di amministratore.
+
+## Impostazioni di Apollo che funzionano
+
+| Impostazione | Valore |
+|---|---|
+| Versione | 0.4.6 |
+| Audio/Video → Advanced display device options → **Device configuration** | **Activate the display automatically**. **Non** "...and make it a primary display": così il monitor fisico resta il principale. |
+| Headless Mode | disattivata |
+| Adapter Name | vuoto (GPU scelta in automatico) |
+| Encoder | automatico |
+| HEVC Support | automatico, in base all'encoder |
+| Firewall | le regole "Apollo" create dall'installer bastano (programma `sunshine.exe`, TCP e UDP) |
+
+Porte usate: TCP 47984, 47989, 48010, più 47990 per la web UI, usata solo in locale. UDP 47998-48000, 48002, 48010.
+
+## Abbinamento del Pi
+
+1. Apri `https://localhost:47990`. Il certificato è self-signed: scegli *Avanzate → Procedi*. Crea nome utente e password.
+2. In Moonlight sul Pi aggiungi il PC e avvia l'abbinamento. Il Pi mostra un PIN.
+3. In Apollo usa la scheda **PIN Pairing**: inserisci il PIN e un nome per il client.
+   **Non usare "OTP Pairing"**: serve solo ai client Artemis. Se scrivi lì il PIN, crei un codice usa e getta e il Pi non viene abbinato.
+4. Il **primo** client abbinato riceve tutti i permessi. Quelli successivi possono solo vedere gli stream e l'elenco delle app: per avviare app e usare mouse e tastiera vanno dati i permessi *Launch Apps*, *Mouse Input* e *Keyboard Input*.
+
+## Primo stream (solo la prima volta)
+
+- Dal Pi avvia l'app **"Virtual Display"**, che Apollo crea da solo quando SudoVDA funziona.
+- Al primo collegamento Windows installa il monitor nuovo e può metterlo in **duplicazione**. In quel caso Apollo non trova in tempo il nome del monitor e trasmette lo schermo fisico: nel log c'è `Virtual Display creation failed, or cannot get created display name in time!`. Per sistemare:
+  1. premi **Win+P → Estendi**;
+  2. chiudi lo stream;
+  3. **riavvia il servizio di Apollo**. Il pulsante *Restart* della web UI non sempre funziona, meglio questo comando:
+     ```powershell
+     Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command Restart-Service ApolloService'
+     ```
+  4. riavvia lo stream.
+- Basta una volta: Apollo dà al Pi un'identità fissa, quindi Windows ricorda la modalità estesa, la posizione e la frequenza.
+- Sistema la posizione del monitor in *Impostazioni → Sistema → Schermo*.
+
+## PC con due GPU (portatili)
+
+- Senza altre impostazioni Apollo usa la GPU che pilota lo schermo, di solito quella integrata (per esempio `hevc_qsv` su Intel).
+- Per usare la GPU dedicata: *Adapter Name* = nome della GPU dedicata e **Headless Mode attiva**, poi riavvia il PC. È l'indicazione del README di Apollo. Consuma di più e di solito riduce un po' il tempo di codifica.
+
+## Frame rate
+
+- Il monitor virtuale gira alla frequenza chiesta dal Pi, per esempio 120 Hz.
+- Apollo invia un frame solo quando lo schermo cambia, con un minimo di circa *fps/10*. Il flusso è quindi dinamico: pochi fps quando lo schermo è fermo, fino al massimo quando qualcosa si muove.
+- Valori misurati con 1080p120 in Wi-Fi a 5 GHz, 40 Mbps, `hevc_qsv` su Intel UHD (Tiger Lake):
+
+  | Misura | Valore |
+  |---|---|
+  | Latenza di rete | 2 ms |
+  | Frame persi | 0,03 % |
+  | Elaborazione sul PC (cattura e codifica) | ~9 ms in media |
+  | Decodifica sul Pi | ~2 ms |
+
+## Diagnosi
+
+- Log: `C:\Program Files\Apollo\config\sunshine.log`. Righe utili:
+  - `Virtual Display created at \\.\DISPLAYnn`: il monitor virtuale è stato creato;
+  - `Found HEVC encoder: hevc_...`: c'è un encoder hardware (gli errori `av1_qsv` durante la prova degli encoder sono normali);
+  - `Offset : 1920x0` nella cattura: Apollo sta catturando il monitor virtuale. `0x0` vuol dire che sta catturando lo schermo principale.
+- Altri driver di monitor virtuale (Splashtop Wired XDisplay, Duet Display, Parsec VDD...) possono creare conflitti. Se il monitor virtuale non compare, disattivali.
+
+## Cosa non mettere mai nel repository
+
+- `C:\Program Files\Apollo\config\`: contiene `sunshine_state.json`, con l'hash della password della web UI e i certificati dei client abbinati, e la cartella `credentials\`, con le chiavi del PC.
+- I log (`*.log`), il nome utente e la password della web UI, i PIN di abbinamento.
