@@ -95,6 +95,10 @@ systemctl --user enable --now claude-pi5.service
 
 ## Problemi noti e soluzioni
 
+- **Dopo una sospensione del PC lo stream non parte** (sul Pi: "il PC non offre HEVC"): Apollo ha
+  perso l'encoder HEVC (serverinfo senza il bit 0x100) e usa quello software, solo H.264, che il Pi
+  non decodifica in hardware. Rimedio: riavviare `ApolloService` a schermo acceso; per farlo in
+  automatico `windows/installa-controllo-hevc.ps1` (vedi `windows/README.md`).
 - **Lo stream mostra una copia dello schermo del PC, non il monitor esteso**: alla prima connessione
   Windows può mettere il monitor in duplicazione. Premi Win+P → *Estendi*, poi riavvia il servizio
   Apollo una volta.
