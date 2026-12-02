@@ -9,6 +9,8 @@ Il PC Windows fa da *host*. [Apollo](https://github.com/ClassicOldSong/Apollo) (
 | `installa-apollo-nuovo-pc.ps1` | installa e configura Apollo su un PC nuovo (`-SoloVerifica` per la sola diagnosi) |
 | `imposta-gpu-apollo.ps1` | sceglie la GPU usata da Apollo (`-Gpu intel`, `nvidia` o `auto`) |
 | `configura-rete-diretta.ps1` | prepara la scheda di rete per il cavo diretto col Pi (`-SoloVerifica` per la sola diagnosi) |
+| `installa-controllo-hevc.ps1` | installa il controllo automatico che riavvia Apollo se perde HEVC dopo una sospensione (`-Disinstalla` per toglierlo) |
+| `controllo-hevc-apollo.ps1` | il controllo vero e proprio, eseguito dall'attività pianificata (`-Prova` per vedere cosa farebbe) |
 
 Tutti chiedono da soli l'UAC, scrivono un log accanto a sé stessi (escluso da git) e non contengono dati personali.
 
@@ -101,6 +103,37 @@ Su un portatile con Intel UHD (Tiger Lake), che pilota lo schermo, e NVIDIA RTX 
 Per tornare indietro conviene `-Gpu intel` invece di `-Gpu auto`. Impostando esplicitamente la scheda Intel, Apollo riporta subito lì il monitor virtuale, senza riavviare il PC.
 
 Con Intel Quick Sync la latenza di elaborazione sul PC è di circa 9 ms, più che sufficiente per un secondo schermo. Prima di provare la GPU dedicata conviene valutare se il guadagno vale il tempo.
+
+## Dopo la sospensione: Apollo perde HEVC
+
+**Sintomo**: dopo che il PC è andato in sospensione, lo schermo del Pi resta nero. Moonlight dice che il codec e la decodifica hardware non sono compatibili. Il `serverinfo` di Apollo (`http://<pc>:47989/serverinfo`) riporta `ServerCodecModeSupport` senza il bit `0x100` (per esempio `262145` = `0x40001`, solo H.264) e `MaxLumaPixelsHEVC=0`.
+
+**Causa** (dal log e dagli eventi di Windows):
+
+1. quando il PC entra in sospensione, il servizio di Apollo riavvia il programma;
+2. il nuovo processo cerca gli encoder mentre lo schermo si sta spegnendo (`Failed to locate an output device`) e la ricerca resta sospesa col PC;
+3. al risveglio lo schermo non è ancora pronto, l'encoder hardware risulta non disponibile e Apollo ripiega su `libx264 [software]`, che offre solo H.264;
+4. da lì Apollo non riprova più l'hardware da solo.
+
+**Rimedio immediato**: riavviare il servizio a schermo acceso.
+
+```powershell
+Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command Restart-Service ApolloService'
+```
+
+**Rimedio automatico**: `installa-controllo-hevc.ps1` crea l'attività pianificata *"Apollo - controllo HEVC"*. Gira come SYSTEM al risveglio, all'avvio e ogni 30 minuti, ed esegue `controllo-hevc-apollo.ps1`, che:
+
+- legge `serverinfo` e non fa niente se HEVC c'è;
+- non riavvia mai durante uno stream in corso;
+- se HEVC manca, o Apollo non risponde da 2 minuti, riavvia `ApolloService` (al massimo 2 volte);
+- annota tutto in `C:\Program Files\ApolloHevcCheck\controllo-hevc.log`.
+
+Lo script viene copiato in `C:\Program Files\ApolloHevcCheck`, modificabile solo dagli amministratori: un'attività che gira come SYSTEM non deve eseguire file che un utente normale può cambiare.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\installa-controllo-hevc.ps1"               # installa e fa una prima prova
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\installa-controllo-hevc.ps1" -Disinstalla  # toglie tutto
+```
 
 ## Cavo diretto (facoltativo)
 
