@@ -72,7 +72,7 @@ class Api:
             "choices": {"resolution": RESOLUTIONS, "fps": FPS_VALUES, "audio": AUDIO_MODES},
         }
 
-    def settings(self, body):
+    def settings(self, body, client="?"):
         new = {}
         if "host" in body:
             names = {h["name"] for h in moonlight_hosts() if h["paired"]}
@@ -100,18 +100,18 @@ class Api:
             if flag in body:
                 new[flag] = bool(body[flag])
         self.config.update(new)
-        self.log(f"impostazioni aggiornate: {new}")
+        self.log(f"impostazioni aggiornate da {client}: {new}")
         if "fps" in new:
             set_display_refresh(new["fps"], self.log)
         self.ctl.request_restart()
         return {"ok": True}
 
-    def handle(self, path, body):
+    def handle(self, path, body, client="?"):
         b = body or {}
         if path == "/api/status":
             return self.status()
         if path == "/api/settings":
-            return self.settings(b)
+            return self.settings(b, client)
         if path == "/api/stream/start":
             self.ctl.request_start()
             return {"ok": True}
@@ -241,7 +241,7 @@ def make_server(api, port):
             if not api.valid(self._token()):
                 return self._send(401, {"error": "Serve il PIN"})
             try:
-                self._send(200, api.handle(self.path, body))
+                self._send(200, api.handle(self.path, body, self.client_address[0]))
             except (ValueError, TypeError) as e:
                 self._send(400, {"error": str(e) or "Valore non valido"})
             except LookupError as e:

@@ -1,6 +1,8 @@
 """Ciclo principale: rete, hotspot di configurazione e stream Moonlight."""
+import os
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import threading
@@ -28,11 +30,46 @@ def serverinfo(address, timeout=2.0):
         return None
 
 
+def pc_offers_hevc(address):
+    """False se Apollo dichiara di non avere un encoder HEVC (il Pi decodifica solo HEVC).
+
+    Succede quando l'encoder della GPU non e' partito e Apollo ripiega su quello software:
+    Moonlight allora negozia H.264, non trova un decoder hardware e mostra un errore.
+    None se non si riesce a saperlo.
+    """
+    info = serverinfo(address, timeout=3)
+    m = re.search(r"<ServerCodecModeSupport>(\d+)<", info or "")
+    if not m:
+        return None
+    return bool(int(m.group(1)) & 0x100)      # SCM_HEVC
+
+
 def resolve_mdns(name):
     try:
         return socket.gethostbyname(f"{name}.local")
     except OSError:
         return None
+
+
+LOG_DIR = os.path.expanduser("~/.cache/pi5-kiosk")
+
+
+def _signal_group(p, sig):
+    """Manda sig a tutto il gruppo di processi di Moonlight (flatpak, bwrap, moonlight)."""
+    try:
+        os.killpg(p.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _group_alive(p):
+    try:
+        os.killpg(p.pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 class Controller:
@@ -185,11 +222,19 @@ class Controller:
             p = self.proc
         if p and p.poll() is None:
             self.killed_by_us = True      # SIGTERM arriva a Moonlight come "Quit event received"
-            p.terminate()
+            # Il SIGTERM va a tutto il gruppo: mandato solo a "flatpak run" lasciava vivi
+            # bwrap e moonlight, orfani, e il Moonlight successivo trovava decoder e schermo occupati.
+            _signal_group(p, signal.SIGTERM)
             try:
                 p.wait(5)
             except subprocess.TimeoutExpired:
-                p.kill()
+                pass
+        if p:
+            for _ in range(10):           # aspetta che escano anche bwrap e moonlight
+                if not _group_alive(p):
+                    return
+                time.sleep(0.5)
+            _signal_group(p, signal.SIGKILL)
 
     def run_stream(self, address):
         cmd = self.stream_command(address)
@@ -201,14 +246,24 @@ class Controller:
         self.killed_by_us = False
         with self.lock:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                         text=True, errors="replace")
+                                         text=True, errors="replace", start_new_session=True)
         p = self.proc
 
         flags = {"quit": False, "terminated": False}
 
+        # output completo dell'ultimo stream (e del precedente) per la diagnosi
+        os.makedirs(LOG_DIR, exist_ok=True)
+        log_path = os.path.join(LOG_DIR, "moonlight.log")
+        if os.path.exists(log_path):
+            os.replace(log_path, log_path + ".1")
+        log_file = open(log_path, "w", encoding="utf-8")
+        log_file.write(" ".join(cmd) + "\n")
+
         def reader():
             in_stats = False
             for line in p.stdout:
+                log_file.write(line)
+                log_file.flush()
                 # le righe utili finiscono nel log del kiosk (journalctl -b _COMM=python3)
                 if line.startswith("Global video stats"):
                     in_stats = True
@@ -222,6 +277,7 @@ class Controller:
                     flags["terminated"] = True    # Moonlight resta su una finestra di errore
                 log_tail.append(line.rstrip())
                 del log_tail[:-40]
+            log_file.close()
         threading.Thread(target=reader, daemon=True).start()
 
         unreachable_since = None
@@ -244,6 +300,7 @@ class Controller:
                 self.restart_requested = True
                 self._kill_stream()
 
+        self._kill_stream()               # nessun processo di Moonlight deve sopravvivere
         self.log(f"stream terminato (codice {p.returncode}, {time.monotonic() - started:.0f} s)")
         if p.returncode and not self.killed_by_us:
             # uscita con errore: le ultime righe di Moonlight spiegano il perche'
@@ -301,6 +358,16 @@ class Controller:
             if pairing and pairing.get("status") == "waiting":
                 self.state.set(mode="waiting_pc", message="Abbinamento in corso...")
             elif address and not self.manual_stop and not self.dry_run:
+                if pc_offers_hevc(address) is False:
+                    if self.state.get("mode") != "no_hevc":
+                        self.log("il PC non offre HEVC (encoder della GPU non attivo in Apollo): "
+                                 "non avvio Moonlight")
+                    self.state.set(mode="no_hevc", message=(
+                        f"{self.config['host']} non offre HEVC: l'encoder della GPU in Apollo non è "
+                        "attivo. Sul PC riavvia il servizio ApolloService."))
+                    self.wake.wait(15)
+                    self.wake.clear()
+                    continue
                 self.run_stream(address)
                 continue
             elif address:

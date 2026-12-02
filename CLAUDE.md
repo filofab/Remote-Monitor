@@ -39,9 +39,13 @@ riavvio.
   (dalla GNOME si torna al kiosk con `systemctl start pi5-kiosk.service`)
 - GNOME di nuovo all'avvio: `sudo ~/pi5-kiosk/uninstall.sh`; kiosk all'avvio: `sudo ~/pi5-kiosk/install.sh`
 - Prova dentro GNOME senza stream: `python3 app/main.py --windowed --no-stream`
-- Questa sessione: servizio utente `claude-pi5.service` (tmux, sessione `pi5`: `tmux attach -t pi5`).
-  Il servizio passa `--spawn=same-dir`: senza, `claude remote-control` al primo avvio resta fermo
-  sulla domanda "Spawn mode [1/2]" e la sessione risulta offline.
+- Questa sessione: servizio utente `claude-pi5.service` (tmux, sessione `pi5`: `tmux attach -t pi5`)
+  che lancia `tools/claude-pi5.sh`: aspetta l'ora sincronizzata (il Pi non ha la batteria
+  dell'orologio, all'avvio l'ora è vecchia e remote-control fallisce con "certificate is not yet
+  valid"), poi prova `--continue` e solo se fallisce subito crea una sessione nuova (ogni avvio di
+  remote-control crea una sessione "PI5"). La sessione nuova passa `--spawn=same-dir`: senza,
+  al primo avvio resta ferma sulla domanda "Spawn mode [1/2]" e la sessione risulta offline.
+- Output completo dell'ultimo Moonlight: `~/.cache/pi5-kiosk/moonlight.log` (e `.1` per il precedente).
 
 ## Scelte tecniche e motivi
 - **HEVC 8 bit obbligatorio**: il Pi 5 decodifica in hardware solo HEVC (`hevc_v4l2request`,
@@ -55,6 +59,15 @@ riavvio.
 - **cage 0.2.1**: la schermata GTK non deve chiamare `fullscreen()` (crash: assert in
   `wlr_xdg_surface_schedule_configure`); Moonlight va avviato con `--display-mode borderless`,
   perché con `fullscreen` dentro cage EGL fallisce e ripiega sulla decodifica software.
+- **Il PC deve offrire HEVC**: se l'encoder HEVC della GPU non è disponibile, Apollo
+  dichiara solo H.264 (`ServerCodecModeSupport` senza il bit 0x100 in
+  `http://<pc>:47989/serverinfo`). Moonlight negozia H.264, scrive "Unable to find working decoder
+  for format: 1" e mostra "La selezione del codec e della decodifica hardware non sono compatibili".
+  Il kiosk lo controlla prima di avviare Moonlight e mostra "non offre HEVC" (modalità `no_hevc`):
+  sul PC si riavvia `ApolloService`.
+- Moonlight parte in un proprio gruppo di processi e il kiosk termina l'intero gruppo: il SIGTERM
+  al solo `flatpak run` lasciava vivi `bwrap` e `moonlight`, e lo stream successivo trovava decoder
+  e schermo occupati (due stream verso il PC).
 - Moonlight scrive "Quit event received" sia quando l'utente chiude sia quando il kiosk lo
   termina (SIGTERM): il controller distingue con `killed_by_us`.
 - **Capability ambient**: pam_systemd dà alla sessione del kiosk CAP_WAKE_ALARM nell'insieme ambient,

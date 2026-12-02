@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=forking
 WorkingDirectory=%h/pi5-kiosk
-ExecStart=/usr/bin/tmux new-session -d -s pi5 -c %h/pi5-kiosk "while true; do %h/.local/bin/claude remote-control --name PI5 --spawn=same-dir; sleep 15; done"
+ExecStart=/usr/bin/tmux new-session -d -s pi5 -c %h/pi5-kiosk %h/pi5-kiosk/tools/claude-pi5.sh
 ExecStop=/usr/bin/tmux kill-session -t pi5
 Restart=always
 RestartSec=30

@@ -73,6 +73,7 @@ con Remote Control, raggiungibile da claude.ai o dall'app. Il contesto per Claud
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash      # poi login con `claude`
 cd ~/pi5-kiosk && claude remote-control --name PI5 --spawn=same-dir   # una volta, per le conferme
+# il servizio lancia tools/claude-pi5.sh (attende l'ora NTP, riprende l'ultima sessione)
 cp system/claude-pi5.service ~/.config/systemd/user/
 systemctl --user enable --now claude-pi5.service
 ```
