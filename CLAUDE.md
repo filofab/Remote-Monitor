@@ -91,6 +91,10 @@ riavvio.
 - Installazione e verifica del PC: `windows/` in questo repo (`installa-apollo-nuovo-pc.ps1`,
   con `-SoloVerifica` per la sola diagnosi). Scelta della GPU: `imposta-gpu-apollo.ps1`. Rete per il
   cavo diretto: `configura-rete-diretta.ps1`.
+- **Dopo una sospensione del PC Apollo può restare senza HEVC** (successo il 02/12/2026): Apollo
+  riavvia sunshine.exe al cambio di sessione e prova gli encoder a schermo spento. Quick Sync
+  fallisce e Apollo ripiega su libx264 (solo H.264), senza riprovare l'hardware da solo. Il kiosk
+  mostra "non offre HEVC"; si risolve riavviando `ApolloService`.
 - Per riavviare Apollo si riavvia il servizio `ApolloService`: il pulsante Restart della web UI
   in una prova non ha avuto effetto.
 - Su un portatile Intel + NVIDIA la GPU NVIDIA non ha funzionato (monitor virtuale mai creato sulla
