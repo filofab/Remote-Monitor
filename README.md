@@ -99,9 +99,13 @@ systemctl --user enable --now claude-pi5.service
   perso l'encoder HEVC (serverinfo senza il bit 0x100) e usa quello software, solo H.264, che il Pi
   non decodifica in hardware. Rimedio: riavviare `ApolloService` a schermo acceso; per farlo in
   automatico `windows/installa-controllo-hevc.ps1` (vedi `windows/README.md`).
-- **Lo stream mostra una copia dello schermo del PC, non il monitor esteso**: alla prima connessione
-  Windows può mettere il monitor in duplicazione. Premi Win+P → *Estendi*, poi riavvia il servizio
-  Apollo una volta.
+- **Lo stream mostra una copia dello schermo del PC, non il monitor esteso** (anche dopo Win+P →
+  *Estendi*): Apollo ha scelto lo schermo da catturare all'inizio della sessione, quando il monitor
+  virtuale era in duplicazione o non ancora pronto, e Moonlight riprende quella stessa sessione
+  (`<resume>1</resume>` nel log del kiosk). Cambiare modalità in Windows non basta: riavvia il servizio
+  `ApolloService` sul PC (`Restart-Service ApolloService` da PowerShell come amministratore) e poi
+  premi Riconnetti sul Pi. Se Windows rimette il monitor in duplicazione, Win+P → *Estendi*.
+  Successo il 13/12/2026: è bastato il riavvio di Apollo.
 - **"Disabling V-sync because refresh rate limit exceeded"** nel log: il monitor va a 119,98 Hz
   contro i 120 fps richiesti. Non è un errore.
 - **Schermo nero, Moonlight si chiude dopo 3 s con codice 1**: la sandbox di Flatpak (`bwrap`)

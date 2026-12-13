@@ -88,6 +88,9 @@ riavvio.
   (errore già successo).
 - Prima connessione su un PC nuovo: Windows può mettere il monitor in duplicazione e Apollo non
   trovare il nome del display in tempo → Win+P "Estendi", poi riavviare il servizio Apollo una volta.
+- **Il Pi mostra una copia dello schermo del PC anche dopo Win+P "Estendi"** (13/12/2026): Apollo
+  aveva scelto lo schermo da catturare a inizio sessione e Moonlight la riprende (`<resume>1</resume>`
+  nel log). Si risolve riavviando `ApolloService`, poi Riconnetti sul Pi.
 - Installazione e verifica del PC: `windows/` in questo repo (`installa-apollo-nuovo-pc.ps1`,
   con `-SoloVerifica` per la sola diagnosi). Scelta della GPU: `imposta-gpu-apollo.ps1`. Rete per il
   cavo diretto: `configura-rete-diretta.ps1`.
