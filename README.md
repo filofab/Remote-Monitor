@@ -125,7 +125,9 @@ systemctl --user enable --now claude-pi5.service
   è spento, è su un'altra rete o Apollo non è avviato. Anche le reti per ospiti spesso isolano i
   dispositivi tra loro. Il Pi prova la porta 47989 di tutti gli indirizzi della rete (fino a una
   /22): funziona anche quando Windows considera la rete "Pubblica" e blocca mDNS, purché la regola
-  del firewall di Apollo valga su tutti i profili (è così con l'installazione standard).
+  del firewall di Apollo valga su tutti i profili (è così con l'installazione standard, e
+  `installa-apollo-nuovo-pc.ps1 -SoloVerifica` lo controlla). Controlli da fare sul PC:
+  [`windows/README.md`](windows/README.md#il-pi-non-trova-il-pc).
 - **Wi-Fi che cade per circa 30 s ogni tanto** (nel log del kiosk `mDNS: pi5.local -> None`, e lo
   stream riparte): con lo stesso nome di rete su 2,4 e 5 GHz, o con più access point, il router
   può chiedere al Pi di cambiare banda (richieste "WNM" di 802.11v nel journal di
