@@ -60,6 +60,11 @@ Wi-Fi, passaggio a GNOME, riavvio.
   "Spawn mode [1/2]" e il Pi risulta offline. **Non riavviare `claude-pi5.service` da una
   sessione Claude**: la sessione è un processo figlio del server e verrebbe chiusa.
 - Output completo dell'ultimo Moonlight: `~/.cache/pi5-kiosk/moonlight.log` (e `.1` per il precedente).
+- Alimentazione: `journalctl -b -k | grep -c Undervoltage` (avvisi di sottotensione),
+  `cat /sys/class/hwmon/hwmon*/in0_lcrit_alarm` (1 = sottotensione adesso) e
+  `od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current` (corrente concordata con
+  l'alimentatore: 5000 mA con l'alimentatore ufficiale da 27 W; 900 vuol dire niente USB-PD).
+  `vcgencmd` senza sudo non funziona (`/dev/vcio`).
 
 ## Scelte tecniche e motivi
 - **HEVC 8 bit obbligatorio**: il Pi 5 decodifica in hardware solo HEVC (`hevc_v4l2request`,

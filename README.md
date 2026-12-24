@@ -154,6 +154,13 @@ systemctl --user enable --now claude-pi5.service
 - **GPU dedicata NVIDIA su un portatile Intel + NVIDIA**: in una prova reale Apollo non è riuscito a
   creare il monitor virtuale sulla NVIDIA. Dettagli e come tornare indietro in
   [`windows/README.md`](windows/README.md).
+- **"Undervoltage detected!" nel log del kernel** (`journalctl -b -k | grep Undervoltage`):
+  l'alimentatore non regge il Pi 5, che vuole 5 V / 5 A con USB-PD. La sottotensione può causare
+  rallentamenti, cadute del Wi-Fi ed errori sulla scheda. Con
+  `od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current` si vede la corrente
+  concordata: 5000 con l'alimentatore ufficiale da 27 W, 900 con un caricatore senza USB-PD o
+  con un cavo da USB-A. Rimedio: l'alimentatore ufficiale da 27 W, o uno USB-C PD da 5 V / 5 A,
+  con il suo cavo.
 - **Log del kiosk**: `journalctl -b _COMM=python3 -f`. Con `journalctl -u pi5-kiosk` si vedono solo
   le righe di systemd, perché `pam_systemd` sposta il kiosk nella sessione di login. Il PIN della
   pagina è nella riga "avvio; PIN della pagina", utile se lo schermo non lo mostra.
