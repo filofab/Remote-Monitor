@@ -162,20 +162,37 @@ foreach ($o in $other) { Write-Info "Nota, impostazione non predefinita presente
 
 # --- 5. Firewall
 Write-Step '5. Firewall'
-$protos = @()
-foreach ($r in @(Get-NetFirewallRule -DisplayName 'Apollo' -ErrorAction SilentlyContinue)) {
-    if ("$($r.Enabled)" -eq 'True' -and "$($r.Direction)" -eq 'Inbound' -and "$($r.Action)" -eq 'Allow') {
-        $protos += "$(($r | Get-NetFirewallPortFilter).Protocol)"
+# Per ogni protocollo, i profili di rete (Any, Domain, Private, Public) su cui Apollo è consentito
+function Get-ApolloFirewall {
+    $found = @{}
+    foreach ($r in @(Get-NetFirewallRule -DisplayName 'Apollo' -ErrorAction SilentlyContinue)) {
+        if ("$($r.Enabled)" -eq 'True' -and "$($r.Direction)" -eq 'Inbound' -and "$($r.Action)" -eq 'Allow') {
+            $proto = "$(($r | Get-NetFirewallPortFilter).Protocol)"
+            $found[$proto] = @($found[$proto]) + "$($r.Profile)" | Where-Object { $_ }
+        }
     }
+    return $found
 }
-if (($protos -contains 'TCP') -and ($protos -contains 'UDP')) {
-    Write-Ok 'Regole "Apollo" in ingresso presenti per TCP e UDP.'
-} elseif ($SoloVerifica) {
-    Write-Warn 'Regole firewall di Apollo mancanti o incomplete.'
-} else {
+$fw = Get-ApolloFirewall
+if (-not ($fw['TCP'] -and $fw['UDP']) -and -not $SoloVerifica) {
     Write-Info 'Regole mancanti: le creo con lo script ufficiale di Apollo.'
     & cmd.exe /c "`"$(Join-Path $root 'scripts\add-firewall-rule.bat')`""
-    Write-Ok 'Regole firewall create.'
+    $fw = Get-ApolloFirewall
+}
+if (-not ($fw['TCP'] -and $fw['UDP'])) {
+    Write-Warn 'Regole firewall di Apollo mancanti o incomplete.'
+} else {
+    # Sui Wi-Fi nuovi Windows sceglie spesso il profilo Pubblica: le regole devono valere anche lì
+    $noPublic = @('TCP', 'UDP') | Where-Object { "$($fw[$_])" -notmatch 'Any|Public' }
+    if (-not $noPublic) {
+        Write-Ok 'Regole "Apollo" in ingresso presenti per TCP e UDP, anche sulle reti Pubbliche.'
+    } else {
+        Write-Warn "Regole `"Apollo`" presenti, ma non valide sulle reti Pubbliche ($($noPublic -join ' e '))."
+        Write-Info 'Su un Wi-Fi che Windows considera "Pubblica" il Pi non troverà questo PC. Due rimedi:'
+        Write-Info '- se la rete è tua, impostala come Privata (Impostazioni -> Rete e Internet -> Wi-Fi -> Proprietà);'
+        Write-Info '- oppure estendi le regole a tutte le reti (PowerShell come amministratore):'
+        Write-Info "  Set-NetFirewallRule -DisplayName 'Apollo' -Profile Any"
+    }
 }
 
 # --- 6. Riavvio e controllo dell'encoder
@@ -214,7 +231,7 @@ if ($content) {
 }
 
 # --- 7. Riepilogo e passi manuali
-Write-Step '7. Indirizzi di questo PC (da usare in Moonlight sul Pi)'
+Write-Step '7. Indirizzi di questo PC (servono solo per "Abbina a mano" sul Pi)'
 Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne '127.0.0.1' } |
     ForEach-Object { Write-Info "$($_.InterfaceAlias): $($_.IPAddress)" }
@@ -222,8 +239,9 @@ Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
 Write-Step 'Passi manuali rimasti'
 Write-Info '1. Apri https://localhost:47990 nel browser (avviso certificato: Avanzate -> Procedi).'
 Write-Info '   Crea tu nome utente e password.'
-Write-Info '2. Sul Pi, in Moonlight, aggiungi questo PC (IP qui sopra) e avvia l''abbinamento.'
-Write-Info '3. In Apollo apri la scheda "PIN Pairing" (NON "OTP Pairing"): PIN del Pi + nome.'
+Write-Info '2. Apri la pagina del Pi (http://pi5.local:8080, PIN sullo schermo del Pi) e premi'
+Write-Info '   "Cerca PC in rete", poi "Abbina" accanto a questo PC. Se non compare: "Abbina a mano" con l''IP.'
+Write-Info '3. In Apollo apri la scheda "PIN Pairing" (NON "OTP Pairing"): PIN di abbinamento del Pi + nome.'
 Write-Info '4. Dal Pi avvia l''app "Virtual Display".'
 Write-Info '   Solo la prima volta, se lo schermo viene duplicato: Win+P -> Estendi, chiudi lo stream'
 Write-Info '   e riavvia il servizio con questo comando, poi riavvia lo stream:'

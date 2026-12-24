@@ -35,7 +35,7 @@ Lo script:
 2. se Apollo manca, scarica la **v0.4.6** dalla release ufficiale e ne controlla dimensione e SHA256 (`42b2aefaacb3474511517a56b96ee9f0517f30ac38b5dd2fda9fd5b478f5021a`). Poi apre l'installer, che installa anche il driver SudoVDA;
 3. controlla SudoVDA e segnala altri driver di monitor virtuale;
 4. imposta *Device configuration = "Activate the display automatically"*, dopo aver fatto un backup di `sunshine.conf`;
-5. controlla le regole del firewall e le crea solo se mancano;
+5. controlla le regole del firewall e le crea solo se mancano; avvisa, senza cambiarle, se non valgono sulle reti *Pubbliche*;
 6. riavvia il servizio e verifica nel log che ci sia un encoder HEVC;
 7. mostra gli IP del PC e i passi manuali rimasti.
 
@@ -53,15 +53,30 @@ Con `-SoloVerifica` lo script non modifica nulla, si limita a diagnosticare un P
 | HEVC Support | automatico, in base all'encoder |
 | Firewall | le regole "Apollo" create dall'installer bastano (programma `sunshine.exe`, TCP e UDP) |
 
-Porte usate: TCP 47984, 47989, 48010, più 47990 per la web UI, usata solo in locale. UDP 47998-48000, 48002, 48010.
+Porte usate: TCP 47984, 47989, 48010, più 47990 per la web UI, che risponde anche agli altri dispositivi della rete (protetta da nome utente e password). UDP 47998-48000, 48002, 48010.
 
 ## Abbinamento del Pi
 
 1. Apri `https://localhost:47990`. Il certificato è self-signed: scegli *Avanzate → Procedi*. Crea nome utente e password.
-2. In Moonlight sul Pi aggiungi il PC e avvia l'abbinamento. Il Pi mostra un PIN.
-3. In Apollo usa la scheda **PIN Pairing**: inserisci il PIN e un nome per il client.
+2. Apri la pagina del Pi (`http://pi5.local:8080`, si entra con il PIN a 6 cifre sullo schermo del Pi) e premi **Cerca PC in rete**. Accanto al PC premi **Abbina**: compare il PIN di abbinamento, diverso da quello della pagina. Se il PC non è nell'elenco usa **Abbina a mano** con il suo IP, e vedi [Il Pi non trova il PC](#il-pi-non-trova-il-pc).
+3. In Apollo usa la scheda **PIN Pairing**: inserisci il PIN di abbinamento e un nome per il client.
    **Non usare "OTP Pairing"**: serve solo ai client Artemis. Se scrivi lì il PIN, crei un codice usa e getta e il Pi non viene abbinato.
 4. Il **primo** client abbinato riceve tutti i permessi. Quelli successivi possono solo vedere gli stream e l'elenco delle app: per avviare app e usare mouse e tastiera vanno dati i permessi *Launch Apps*, *Mouse Input* e *Keyboard Input*.
+
+### Il Pi non trova il PC
+
+Il Pi cerca i PC via mDNS e provando la porta TCP 47989 sulla rete locale. Se il PC non compare:
+
+- controlla che PC e Pi siano sulla stessa rete e che `ApolloService` sia in esecuzione;
+- controlla il firewall con `installa-apollo-nuovo-pc.ps1 -SoloVerifica`. Sui Wi-Fi nuovi Windows sceglie spesso il profilo *Pubblica*: se le regole "Apollo" valgono solo per le reti private, lì il PC non risponde. L'installer di Apollo le crea per tutti i profili, ma possono essere state limitate dopo.
+
+Se la rete è tua, la soluzione migliore è impostarla come *Privata*. Altrimenti estendi le regole, da PowerShell come amministratore:
+
+```powershell
+Set-NetFirewallRule -DisplayName 'Apollo' -Profile Any
+```
+
+Con le regole valide ovunque, su un Wi-Fi pubblico chiunque sia collegato a quella rete può raggiungere le porte di Apollo. Per usarlo servono comunque l'abbinamento o la password della web UI, che quindi deve essere robusta.
 
 ## Primo stream (solo la prima volta)
 
@@ -146,7 +161,7 @@ Al posto del Wi-Fi si può collegare il Pi al PC con un cavo ethernet, senza rou
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\configura-rete-diretta.ps1"
 ```
 
-Poi in Moonlight sul Pi si usa il PC all'indirizzo `10.10.10.1`.
+Poi nella pagina del Pi si usa **Abbina a mano** con l'indirizzo `10.10.10.1`.
 
 > Nota: nelle prove lo script ha configurato la scheda senza errori, ma il cavo usato era guasto (LED della porta spenti), quindi il percorso completo col link attivo non è stato verificato. Se la velocità era forzata a 1 Gbps, l'autonegoziazione è il primo sospettato. Se il link manca anche dopo, il problema è il cavo o una porta.
 
