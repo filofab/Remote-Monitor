@@ -57,6 +57,7 @@ class QrView(Gtk.Box):
                                  max_width_chars=26, justify=Gtk.Justification.CENTER)
         self.append(self.picture)
         self.append(self.caption)
+        self.set_visible(False)     # finche' non c'e' un testo (set_text(None) non cambia niente)
 
     def set_text(self, text):
         if text == self.text:
@@ -92,6 +93,7 @@ class StatusWindow(Gtk.ApplicationWindow):
         label(["title"], label="PI5 · Secondo schermo")
         self.status = label(["status"])
         self.network = label(["info"])
+        self.pc_hint = label(["info"])         # PC trovati in rete quando quello scelto non risponde
         self.page = label(["info"], use_markup=True)
         self.hotspot = label(["info"], use_markup=True)
         self.callout = label(["callout"], use_markup=True)
@@ -141,14 +143,23 @@ class StatusWindow(Gtk.ApplicationWindow):
             self.qr_page.caption.set_label("2 · Apri la pagina di configurazione")
         else:
             net = f"Wi-Fi: {s['ssid']}" if s["ssid"] else "Wi-Fi: non collegato"
-            self.network.set_label(f"{net}   ·   PC: {cfg['host']}")
+            ip = f"   ·   IP {s['ip']}" if s["ip"] else ""
+            self.network.set_label(f"{net}{ip}   ·   PC: {cfg['host'] or 'da abbinare'}")
             self.hotspot.set_visible(False)
             self.qr_wifi.set_text(None)
             self.qr_page.caption.set_label("Apri la pagina di configurazione")
 
+        hint = s["pc_hint"] if mode in ("waiting_pc", "starting") and not s["hotspot"] else None
+        self.pc_hint.set_label(hint or "")     # testo semplice: i nomi dei PC arrivano dalla rete
+        self.pc_hint.set_visible(bool(hint))
+
         url = self.page_url()
-        self.page.set_markup(f"Configurazione: <b>{GLib.markup_escape_text(url or '...')}</b>"
-                             f"   ·   PIN <b>{self.state.web_pin}</b>")
+        page = f"Configurazione: <b>{GLib.markup_escape_text(url or '...')}</b>"
+        if url and s["ip"] and s["ip"] not in url:
+            # pi5.local non si apre da tutti i telefoni (molti Android): anche l'indirizzo IP
+            alt = f"http://{s['ip']}:{cfg['web_port']}/"
+            page += f" oppure <b>{GLib.markup_escape_text(alt)}</b>"
+        self.page.set_markup(page + f"   ·   PIN <b>{self.state.web_pin}</b>")
         self.qr_page.set_text(url)
 
         callout = None

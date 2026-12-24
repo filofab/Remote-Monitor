@@ -1,4 +1,4 @@
-"""Ciclo principale: rete, hotspot di configurazione e stream Moonlight."""
+"""Ciclo principale: rete, hotspot di configurazione, ricerca del PC e stream Moonlight."""
 import os
 import re
 import secrets
@@ -7,27 +7,24 @@ import socket
 import subprocess
 import threading
 import time
-import urllib.request
 
+import discovery
 import network
 from bt import bluetooth_audio_active
 from config import APP_NAME, moonlight_hosts
+from discovery import parse_serverinfo, serverinfo
 
 MOONLIGHT = ["flatpak", "run", "com.moonlight_stream.Moonlight"]
 NETWORK_WAIT = 30          # secondi prima di accendere l'hotspot
 HOTSPOT_RETRY = 180        # senza client collegati, ogni tanto riprova le reti note
 UNREACHABLE_KILL = 15      # PC sparito durante lo stream: chiude Moonlight dopo questi secondi
+SCAN_INTERVAL = 45         # PC che non risponde: lo cerca in tutta la rete al massimo ogni 45 s...
+SCAN_INTERVAL_IDLE = 180   # ...e ogni 3 minuti se manca da piu' di SCAN_IDLE_AFTER (es. spento)
+SCAN_IDLE_AFTER = 600
+MAX_NETWORKS = 20          # reti ricordate, ognuna con il suo PC
 IMPORTANT_RE = re.compile(r"Video stream is|Renderer '|software decoding|Connection terminated|"
                           r"Launch response|Quit event|Detected quit|Unable to find working decoder")
 QUIT_RE = re.compile(r"Detected quit(AndExit)? (key|gamepad button) combo|Quit event received")
-
-
-def serverinfo(address, timeout=2.0):
-    try:
-        with urllib.request.urlopen(f"http://{address}:47989/serverinfo", timeout=timeout) as r:
-            return r.read(4096).decode(errors="replace")
-    except (OSError, ValueError):
-        return None
 
 
 def pc_offers_hevc(address):
@@ -37,17 +34,14 @@ def pc_offers_hevc(address):
     Moonlight allora negozia H.264, non trova un decoder hardware e mostra un errore.
     None se non si riesce a saperlo.
     """
-    info = serverinfo(address, timeout=3)
-    m = re.search(r"<ServerCodecModeSupport>(\d+)<", info or "")
-    if not m:
-        return None
-    return bool(int(m.group(1)) & 0x100)      # SCM_HEVC
+    info = parse_serverinfo(serverinfo(address, timeout=3))
+    return info["hevc"] if info else None
 
 
 def resolve_mdns(name):
     try:
         return socket.gethostbyname(f"{name}.local")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
 
@@ -85,6 +79,13 @@ class Controller:
         self.lock = threading.Lock()
         self.dry_run = False           # --no-stream: per le prove, non avvia mai Moonlight
         self.killed_by_us = False
+        self.wifi_busy = False         # collegamento a un Wi-Fi chiesto dalla pagina in corso
+        self.scan_lock = threading.Lock()
+        self.last_scan = 0.0           # time.monotonic() dell'ultima ricerca dei PC nella rete
+        self.last_scan_summary = None
+        self.missing_since = None      # da quando il PC da usare non risponde (su questa rete)
+        self.net = None                # (ssid, ip): se cambia, i PC trovati prima non valgono piu'
+        self.net_key = None            # nome della rete per ricordarne il PC (SSID o sottorete)
 
     # --- comandi da schermo e pagina ---------------------------------------------
     def request_start(self):
@@ -104,37 +105,155 @@ class Controller:
 
     # --- PC ------------------------------------------------------------------------
     def find_host(self):
-        """Indirizzo raggiungibile del PC scelto: prima mDNS, poi gli indirizzi salvati."""
-        name = self.config["host"]
-        if not name:                   # prima installazione: il primo PC abbinato in Moonlight
-            paired = [h["name"] for h in moonlight_hosts() if h["paired"]]
-            if not paired:
-                return None
-            name = paired[0]
+        """Indirizzo del PC da usare, oppure None (con un suggerimento per lo schermo in pc_hint).
+
+        Il PC e' quello usato l'ultima volta su questa rete, altrimenti quello scelto. Lo cerca per
+        nome (mDNS), agli indirizzi dell'ultima ricerca nella rete e a quelli salvati da Moonlight,
+        controllando che risponda proprio lui (stesso UUID). Se non risponde, lo cerca in tutta la
+        rete (al massimo ogni SCAN_INTERVAL secondi): cosi' lo ritrova anche con un IP nuovo.
+        Su una rete dove non ha mai usato nessun PC, se quello scelto non c'e', passa a un altro
+        PC gia' abbinato che risponde. Su una rete che ha gia' il suo PC lo aspetta: un PC diverso
+        si sceglie dalla pagina (cosi' un riavvio del PC di casa non sposta lo schermo su un altro).
+        """
+        paired = [h for h in moonlight_hosts() if h["paired"]]
+        if not paired:                 # prima installazione: indica sullo schermo i PC da abbinare
+            self._auto_discover("Cerco i PC con Apollo nella rete...")
+            self._set_hint(None, paired)
+            return None
+        by_name = {h["name"]: h for h in paired}
+        remembered = self.config["network_hosts"].get(self.net_key) if self.net_key else None
+        if remembered not in by_name:
+            remembered = None
+        name = remembered or (self.config["host"] if self.config["host"] in by_name
+                              else paired[0]["name"])
+        if name != self.config["host"]:
+            self.log(f"PC da usare su {self.net_key}: {name}")
             self.config.update({"host": name})
-        candidates = []
-        ip = resolve_mdns(name)
-        if ip:
-            candidates.append(ip)
-        for h in moonlight_hosts():
-            if h["name"] == name and h["paired"]:
-                candidates += h["addresses"]
-        for addr in dict.fromkeys(candidates):
-            if serverinfo(addr):
+        host = by_name[name]
+        address = self._reach(host)
+        if not address and self._auto_discover(f"Cerco {name} nella rete..."):
+            address = self._reach(host)
+        if not address and not remembered:
+            address = self._switch_to_other(host, paired)
+        if address:
+            self.missing_since = None
+            self.state.set(pc_hint=None)
+            return address
+        self._set_hint(host, paired)
+        return None
+
+    def _reach(self, host):
+        """Primo indirizzo a cui risponde proprio quel PC (stesso UUID di Moonlight), o None."""
+        uuid = host["uuid"].upper()
+        found = [a for pc in self.state.get("pcs") or [] if pc["uuid"] == uuid
+                 for a in pc["addresses"]]
+        candidates = [resolve_mdns(host["name"]), *found, *host["addresses"]]
+        for addr in dict.fromkeys(a for a in candidates if a):
+            info = parse_serverinfo(serverinfo(addr))
+            if info and (not uuid or not info["uuid"] or info["uuid"] == uuid):
                 return addr
         return None
+
+    def _switch_to_other(self, host, paired):
+        """Rete senza un PC ricordato: usa un altro PC gia' abbinato trovato dalla ricerca."""
+        present = {pc["uuid"] for pc in self.state.get("pcs") or []}
+        for other in paired:
+            if other is host or other["uuid"].upper() not in present:
+                continue
+            address = self._reach(other)
+            if address:
+                self.log(f"{host['name']} non risponde su {self.net_key}: "
+                         f"uso {other['name']}, già abbinato")
+                self.state.set(pc_note=f"{host['name']} non è in questa rete: "
+                                       f"uso {other['name']}, già abbinato.")
+                self.config.update({"host": other["name"]})
+                return address
+        return None
+
+    def _set_hint(self, host, paired):
+        """Riga per lo schermo quando il PC non risponde: cosa c'e' in rete e cosa fare."""
+        pcs = self.state.get("pcs") or []
+        known = {h["uuid"].upper() for h in paired}
+        new = [p for p in pcs if p["uuid"] not in known]
+        others = [p for p in pcs if p["uuid"] in known
+                  and not (host and p["uuid"] == host["uuid"].upper())]
+        if new:
+            hint = ("In rete: " + ", ".join(f"{p['name']} ({p['address']})" for p in new[:3])
+                    + ". Abbinalo dalla pagina di configurazione.")
+        elif len(others) == 1:
+            hint = (f"In rete c'è {others[0]['name']}, già abbinato: "
+                    "sceglilo dalla pagina di configurazione.")
+        elif others:
+            hint = (f"In rete ci sono {', '.join(p['name'] for p in others[:3])}, già abbinati: "
+                    "scegline uno dalla pagina di configurazione.")
+        elif self.state.get("pc_scan"):
+            nets = ", ".join(self.state.get("pc_scan")["networks"]) or "questa rete"
+            hint = f"Nessun PC con Apollo trovato in {nets}."
+        else:
+            hint = None
+        self.state.set(pc_hint=hint)
+
+    def _auto_discover(self, message):
+        """Ricerca nella rete quando il PC non risponde, non troppo spesso; True se ha cercato."""
+        now = time.monotonic()
+        self.missing_since = self.missing_since or now
+        interval = SCAN_INTERVAL if now - self.missing_since < SCAN_IDLE_AFTER else SCAN_INTERVAL_IDLE
+        if self.scan_lock.locked() or now - self.last_scan < interval:
+            return False
+        self.state.set(message=message)
+        self.discover_pcs()
+        return True
+
+    def discover_pcs(self):
+        """Cerca i PC con Apollo nelle reti del Pi (mDNS e porta 47989) e aggiorna lo stato."""
+        with self.scan_lock:           # una ricerca alla volta: chi arriva dopo usa il risultato
+            if time.monotonic() - self.last_scan < 3:
+                return
+            self.state.set(pc_scan=dict(self.state.get("pc_scan") or {"networks": [], "skipped": []},
+                                        running=True))
+            try:
+                r = discovery.discover()
+            except Exception as e:     # la ricerca non deve mai fermare il kiosk
+                self.log(f"ricerca dei PC non riuscita: {e!r}")
+                r = {"pcs": [], "networks": [], "skipped": []}
+            self.last_scan = time.monotonic()
+            self.state.set(pcs=r["pcs"], pc_scan={"running": False, "time": time.time(),
+                                                  "networks": r["networks"],
+                                                  "skipped": r["skipped"]})
+            summary = ", ".join(f"{p['name']} {p['address']}" for p in r["pcs"]) or "nessun PC"
+            if summary != self.last_scan_summary:
+                self.last_scan_summary = summary
+                self.log(f"ricerca dei PC in {', '.join(r['networks']) or 'nessuna rete'}: {summary}")
+
+    def choose_host(self, name):
+        """PC scelto dalla pagina (o appena abbinato): da ora e' quello di questa rete."""
+        self.config.update({"host": name})
+        self._remember_host(name)
+        self.state.set(pc_note=None)
+
+    def _remember_host(self, name):
+        """Ricorda quale PC si usa su questa rete (le ultime MAX_NETWORKS reti)."""
+        if not self.net_key or not name or self.state.get("hotspot"):
+            return
+        hosts = dict(self.config["network_hosts"])
+        if hosts.get(self.net_key) == name:
+            return
+        hosts.pop(self.net_key, None)
+        hosts[self.net_key] = name
+        while len(hosts) > MAX_NETWORKS:
+            hosts.pop(next(iter(hosts)))
+        self.config.update({"network_hosts": hosts})
 
     def pair_pc(self, address):
         """Abbina un PC nuovo: il PIN va inserito nella scheda 'PIN Pairing' di Apollo."""
         if not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}", address or ""):
             raise ValueError("Indirizzo del PC non valido")
-        info = serverinfo(address, timeout=3)
+        info = parse_serverinfo(serverinfo(address, timeout=3))
         if not info:
             raise ValueError(f"Nessun Apollo/Sunshine risponde su {address}")
-        hostname = re.search(r"<hostname>([^<]*)", info)
         pin = f"{secrets.randbelow(9000) + 1000}"
         self.state.set(pairing={"address": address, "pin": pin, "status": "waiting",
-                                "hostname": hostname.group(1) if hostname else address})
+                                "hostname": info["name"]})
         self.request_stop()
 
         def work():
@@ -149,7 +268,7 @@ class Controller:
             p["status"] = "ok" if (ok or paired) else "failed"
             self.state.set(pairing=p)
             if p["status"] == "ok" and p.get("hostname"):
-                self.config.update({"host": p["hostname"]})
+                self.choose_host(p["hostname"])
                 self.request_start()
         threading.Thread(target=work, daemon=True).start()
         return pin
@@ -183,18 +302,30 @@ class Controller:
             raise ValueError("Nome della rete non valido")
         if password and not 8 <= len(password) <= 63:
             raise ValueError("La password Wi-Fi deve avere da 8 a 63 caratteri")
+        if self.wifi_busy:
+            raise ValueError("Un collegamento Wi-Fi è già in corso")
+        self.wifi_busy = True          # il ciclo principale si ferma finche' non ha finito
 
         def work():
             was_hotspot = self.state.get("hotspot")
             self.state.set(mode="connecting_wifi", message=f"Collegamento a {ssid}...", wifi_result=None)
-            if was_hotspot:
-                network.hotspot_down()
-                self.state.set(hotspot=False)
-            ok, msg = network.connect(ssid, password)
-            self.state.set(wifi_result={"ssid": ssid, "ok": ok, "message": msg})
-            if not ok and was_hotspot:
-                self.start_hotspot()
-            self.wake.set()
+            try:
+                if was_hotspot:
+                    network.hotspot_down()
+                    self.state.set(hotspot=False)
+                ok, msg = network.connect(ssid, password)
+                self.state.set(wifi_result={"ssid": ssid, "ok": ok, "message": msg})
+                if not ok and was_hotspot:
+                    self.start_hotspot()
+                else:
+                    # Prima la modalita' restava "connecting_wifi" e il ciclo principale non
+                    # cercava piu' il PC: il kiosk restava fermo su "Collegamento a ..." per sempre.
+                    self.state.set(mode="starting", message=(
+                        f"Collegato a {ssid}: ricerca del PC..." if ok
+                        else f"Collegamento a {ssid} non riuscito"))
+            finally:
+                self.wifi_busy = False
+                self.wake.set()
         threading.Thread(target=work, daemon=True).start()
 
     # --- stream ----------------------------------------------------------------------
@@ -237,6 +368,7 @@ class Controller:
             _signal_group(p, signal.SIGKILL)
 
     def run_stream(self, address):
+        self._remember_host(self.config["host"])
         cmd = self.stream_command(address)
         self.log("avvio stream: " + " ".join(cmd[3:]))
         self.state.set(mode="streaming", message=f"Schermo esteso di {self.config['host']} attivo",
@@ -320,6 +452,22 @@ class Controller:
             time.sleep(5)                 # evita di martellare il PC se lo stream cade subito
 
     # --- ciclo principale --------------------------------------------------------------
+    def _update_network(self):
+        """Aggiorna SSID e IP; su una rete nuova dimentica i PC trovati e li cerca subito."""
+        ssid, _ = network.wifi_info()
+        nets = discovery.local_networks()
+        ip = nets[0][1] if nets else None
+        self.state.set(ssid=ssid, ip=ip)
+        if (ssid, ip) != self.net:
+            self.net = (ssid, ip)
+            self.net_key = ssid or (str(nets[0][2]) if nets else None)
+            self.last_scan = 0.0
+            self.last_scan_summary = None
+            self.missing_since = None
+            self.state.set(pcs=[], pc_scan=None, pc_note=None, pc_hint=None)
+            if ip:
+                self.log(f"rete: {self.net_key}, IP {ip}")
+
     def run(self):
         self.state.set(mode="starting", message="Ricerca della rete Wi-Fi...")
         if not self.wait_network(NETWORK_WAIT):
@@ -328,11 +476,11 @@ class Controller:
         last_host_seen = None
 
         while True:
-            ssid, _ = network.wifi_info()
-            self.state.set(ssid=ssid, ip=network.lan_ip())
+            self._update_network()
 
             if self.state.get("hotspot"):
-                if network.hotspot_clients() == 0 and time.monotonic() - hotspot_since > HOTSPOT_RETRY:
+                if (not self.wifi_busy and network.hotspot_clients() == 0
+                        and time.monotonic() - hotspot_since > HOTSPOT_RETRY):
                     self.log("hotspot senza client: riprovo le reti salvate")
                     network.hotspot_down()
                     self.state.set(hotspot=False)
@@ -344,7 +492,7 @@ class Controller:
                 self.wake.clear()
                 continue
 
-            if self.state.get("mode") == "connecting_wifi":
+            if self.wifi_busy:
                 self.wake.wait(2)
                 self.wake.clear()
                 continue

@@ -24,6 +24,7 @@ def _random_password(n=12):
 
 DEFAULTS = {
     "host": "",                  # nome del PC come lo salva Moonlight; vuoto = primo abbinato
+    "network_hosts": {},         # rete (SSID o sottorete) -> PC usato l'ultima volta su quella rete
     "resolution": "1920x1080",
     "fps": 120,
     "bitrate": 40000,            # Kbps
@@ -78,7 +79,8 @@ class State:
         self._lock = threading.Lock()
         self.web_pin = f"{secrets.randbelow(10**6):06d}"   # nuovo a ogni avvio
         self.values = {
-            "mode": "starting",      # starting | waiting_pc | streaming | stopped | hotspot | connecting_wifi
+            # starting | waiting_pc | streaming | stopped | no_hevc | hotspot | connecting_wifi
+            "mode": "starting",
             "message": "Avvio in corso...",
             "ssid": None,
             "ip": None,
@@ -88,6 +90,10 @@ class State:
             "bt_code": None,         # codice da digitare su una tastiera Bluetooth
             "wifi_result": None,
             "last_error": None,
+            "pcs": [],               # PC con Apollo trovati dall'ultima ricerca nella rete
+            "pc_scan": None,         # {"running", "time", "networks", "skipped"}
+            "pc_note": None,         # es. passaggio automatico a un altro PC abbinato
+            "pc_hint": None,         # riga per lo schermo quando il PC non risponde
         }
 
     def set(self, **kw):

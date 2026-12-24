@@ -61,20 +61,40 @@ class Api:
             discovering = self.bt.discovering() if self.bt else False
         except Exception:
             devices, discovering = [], False
+        hosts = moonlight_hosts()
+        paired = {h["uuid"].upper(): h["name"] for h in hosts if h["paired"] and h["uuid"]}
+        pcs = [{"name": p["name"], "uuid": p["uuid"], "address": p["address"],
+                "addresses": p["addresses"], "hevc": p["hevc"], "paired": p["uuid"] in paired,
+                "current": paired.get(p["uuid"]) == cfg["host"]} for p in s["pcs"] or []]
         return {
-            "state": {k: s[k] for k in ("mode", "message", "ssid", "ip", "hotspot",
-                                        "pairing", "bt_code", "wifi_result", "last_error")},
+            "state": {k: s[k] for k in ("mode", "message", "ssid", "ip", "hotspot", "pairing",
+                                        "bt_code", "wifi_result", "last_error", "pc_note")},
             "settings": {k: cfg[k] for k in ("host", "resolution", "fps", "bitrate",
                                              "audio", "vsync", "frame_pacing")},
             "audio_on_pi": self.ctl.audio_on_pi,
-            "hosts": moonlight_hosts(),
+            "hosts": hosts,
+            "pcs": pcs,
+            "pc_scan": s["pc_scan"],
             "bluetooth": {"devices": devices, "discovering": discovering},
             "choices": {"resolution": RESOLUTIONS, "fps": FPS_VALUES, "audio": AUDIO_MODES},
         }
 
+    def select_pc(self, uuid, client="?"):
+        """Usa un PC gia' abbinato trovato dalla ricerca (identificato dall'UUID di Moonlight)."""
+        uuid = str(uuid).upper()
+        host = next((h for h in moonlight_hosts()
+                     if h["paired"] and h["uuid"] and h["uuid"].upper() == uuid), None)
+        if not host:
+            raise ValueError("PC non abbinato: premi Abbina")
+        self.log(f"PC scelto da {client}: {host['name']}")
+        self.ctl.choose_host(host["name"])
+        self.ctl.request_restart()
+        self.ctl.request_start()
+        return {"ok": True}
+
     def settings(self, body, client="?"):
         new = {}
-        if "host" in body:
+        if body.get("host"):           # vuoto finche' non c'e' un PC abbinato
             names = {h["name"] for h in moonlight_hosts() if h["paired"]}
             if body["host"] not in names:
                 raise ValueError("PC non abbinato")
@@ -100,6 +120,8 @@ class Api:
             if flag in body:
                 new[flag] = bool(body[flag])
         self.config.update(new)
+        if "host" in new:
+            self.ctl.choose_host(new["host"])     # diventa il PC di questa rete
         self.log(f"impostazioni aggiornate da {client}: {new}")
         if "fps" in new:
             set_display_refresh(new["fps"], self.log)
@@ -125,6 +147,11 @@ class Api:
             return {"ok": True}
         if path == "/api/pc/pair":
             return {"pin": self.ctl.pair_pc(str(b.get("address", "")).strip())}
+        if path == "/api/pc/scan":
+            self.ctl.discover_pcs()       # qualche secondo; risultato in /api/status
+            return {"ok": True}
+        if path == "/api/pc/select":
+            return self.select_pc(b.get("uuid", ""), client)
         if path.startswith("/api/bt/"):
             if not self.bt:
                 raise ValueError("Bluetooth non disponibile")

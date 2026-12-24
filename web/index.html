@@ -43,6 +43,10 @@
   .item .name { font-weight: 600; overflow-wrap: anywhere; }
   .callout { background: var(--warn); color: #111; border-radius: 8px; padding: 12px; margin-top: 10px;
              font-weight: 600; }
+  #offline { margin: 0 0 14px; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 4px 0; }
+  details input { margin-top: 6px; }
   .hidden { display: none !important; }
   #toast { position: fixed; left: 16px; right: 16px; bottom: 16px; max-width: 608px; margin: 0 auto;
            padding: 12px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
@@ -51,6 +55,8 @@
 <body>
 <main>
   <h1>PI5 · Secondo schermo</h1>
+  <div id="offline" class="callout hidden">Il Pi non risponde. Se ha appena cambiato rete Wi-Fi, collega
+    il telefono alla stessa rete e riapri la pagina con il QR o l'indirizzo che vedi sullo schermo del Pi.</div>
 
   <section id="login">
     <h2>Accesso</h2>
@@ -78,9 +84,16 @@
       <h2>PC</h2>
       <label for="host">PC da usare</label>
       <select id="host"></select>
-      <label for="pairAddr">Abbina un nuovo PC (indirizzo IP o nome)</label>
-      <input id="pairAddr" placeholder="es. 192.168.1.50 oppure NOME-PC.local" autocapitalize="off">
-      <div class="row"><button id="pairBtn">Abbina</button></div>
+      <p id="pcNote" class="muted hidden"></p>
+      <div class="row"><button id="pcScan">Cerca PC in rete</button></div>
+      <p id="pcScanInfo" class="muted"></p>
+      <div id="pcList"></div>
+      <details>
+        <summary>Abbina a mano, con indirizzo IP o nome</summary>
+        <input id="pairAddr" placeholder="es. 192.168.1.50 oppure NOME-PC.local" autocapitalize="off"
+               aria-label="Indirizzo IP o nome del PC">
+        <div class="row"><button id="pairBtn">Abbina</button></div>
+      </details>
       <p class="muted">Sul PC serve Apollo. Il PIN va inserito nella scheda <b>PIN Pairing</b>, non in OTP Pairing.</p>
     </section>
 
@@ -139,11 +152,12 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let data = null, formDirty = false, wifiTarget = null;
+let data = null, formDirty = false, wifiTarget = null, pcScanning = false, failures = 0, loading = false;
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.add("hidden"), 4000);
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.add("hidden"), Math.max(4000, msg.length * 60));
 }
 
 async function post(path, body = {}) {
@@ -188,7 +202,9 @@ function render() {
   $("error").textContent = err;
 
   const paired = data.hosts.filter((h) => h.paired).map((h) => h.name);
-  if (!paired.includes(cfg.host)) paired.push(cfg.host);
+  if (cfg.host && !paired.includes(cfg.host)) paired.push(cfg.host);
+  $("pcNote").textContent = s.pc_note || ""; $("pcNote").classList.toggle("hidden", !s.pc_note);
+  renderPcs();
   if (!formDirty) {
     fillSelect($("host"), paired, cfg.host);
     fillSelect($("resolution"), data.choices.resolution, cfg.resolution);
@@ -226,14 +242,69 @@ function render() {
   $("wifiResult").textContent = w ? (w.ok ? `Collegato a ${w.ssid}.` : `Non collegato a ${w.ssid}: ${w.message}`) : "";
 }
 
+// PC con Apollo trovati nella rete del Pi (nomi e indirizzi arrivano dalla rete: solo textContent)
+function renderPcs() {
+  const scan = data.pc_scan, pcs = data.pcs || [];
+  const busy = pcScanning || Boolean(scan && scan.running);
+  $("pcScan").disabled = busy;
+  $("pcScan").textContent = busy ? "Ricerca in corso..." : "Cerca PC in rete";
+  let info;
+  if (busy) info = "Cerco i PC con Apollo nella rete del Pi: bastano pochi secondi.";
+  else if (!scan) info = "Premi Cerca per vedere i PC con Apollo nella rete del Pi.";
+  else {
+    const where = scan.networks.length ? scan.networks.join(", ") : "nessuna rete";
+    const when = new Date(scan.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    info = pcs.length ? `Ricerca delle ${when} in ${where}.`
+      : `Nessun PC con Apollo trovato in ${where} (ricerca delle ${when}). Controlla che il PC sia acceso, ` +
+        "collegato alla stessa rete del Pi e con Apollo avviato. Le reti per ospiti spesso isolano i " +
+        "dispositivi tra loro: usa la rete principale.";
+    if (scan.skipped.length)
+      info += ` La rete ${scan.skipped.join(", ")} è troppo grande per provare ogni indirizzo: ` +
+              "lì trovo solo i PC che si annunciano (mDNS).";
+  }
+  $("pcScanInfo").textContent = info;
+  $("pcList").replaceChildren(...pcs.map((pc) => {
+    const row = document.createElement("div"); row.className = "item";
+    const text = document.createElement("div");
+    const name = document.createElement("div"); name.className = "name"; name.textContent = pc.name;
+    const sub = document.createElement("div"); sub.className = "muted";
+    sub.textContent = `${pc.addresses.join(", ")} · ${pc.paired ? "già abbinato" : "da abbinare"}`;
+    text.append(name, sub);
+    if (pc.hevc === false) {
+      const warn = document.createElement("div"); warn.className = "muted bad";
+      warn.textContent = "Non offre HEVC: sul PC riavvia il servizio ApolloService.";
+      text.append(warn);
+    }
+    const b = document.createElement("button");
+    if (pc.current) { b.textContent = "In uso"; b.disabled = true; }
+    else if (pc.paired) {
+      b.textContent = "Usa"; b.className = "primary";
+      b.onclick = () => post("/api/pc/select", { uuid: pc.uuid })
+        .then(() => { toast(`Passo a ${pc.name}: lo stream riparte.`); refresh(); })
+        .catch((e) => toast(e.message));
+    } else {
+      b.textContent = "Abbina"; b.className = "primary";
+      b.onclick = () => pair(pc.address);
+    }
+    row.append(text, b); return row;
+  }));
+}
+
 async function refresh() {
+  loading = true;
   try {
-    const r = await fetch("/api/status", { credentials: "same-origin" });
+    const opts = { credentials: "same-origin" };
+    if (window.AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(6000);
+    const r = await fetch("/api/status", opts);
+    failures = 0; $("offline").classList.add("hidden");
     if (r.status === 401) return showLogin();
     data = await r.json();
     $("login").classList.add("hidden"); $("app").classList.remove("hidden");
     render();
-  } catch (e) { /* il Pi puo' cambiare rete: riprova al giro dopo */ }
+  } catch (e) {
+    // il Pi puo' aver cambiato rete (o essersi riavviato): dopo qualche tentativo lo dice
+    if (++failures >= 3) $("offline").classList.remove("hidden");
+  } finally { loading = false; }
 }
 
 ["host", "resolution", "fps", "bitrate", "vsync", "frame_pacing", "audio"].forEach((id) =>
@@ -252,10 +323,19 @@ $("saveBtn").onclick = async () => {
 document.querySelectorAll("[data-post]").forEach((b) =>
   b.onclick = () => post(b.dataset.post).then(refresh).catch((e) => toast(e.message)));
 
-$("pairBtn").onclick = async () => {
-  try { const r = await post("/api/pc/pair", { address: $("pairAddr").value.trim() });
+async function pair(address) {
+  try { const r = await post("/api/pc/pair", { address });
         toast(`PIN ${r.pin}: inseriscilo in Apollo, scheda PIN Pairing.`); refresh(); }
   catch (e) { toast(e.message); }
+}
+
+$("pairBtn").onclick = () => pair($("pairAddr").value.trim());
+
+$("pcScan").onclick = async () => {
+  pcScanning = true; renderPcs();
+  try { await post("/api/pc/scan"); } catch (e) { toast(e.message); }
+  pcScanning = false;
+  await refresh();
 };
 
 $("btScan").onclick = () => post("/api/bt/discover").then(refresh).catch((e) => toast(e.message));
@@ -282,7 +362,8 @@ $("wifiForm").onsubmit = async (e) => {
   if (!wifiTarget) return;
   try { await post("/api/wifi/connect", { ssid: wifiTarget.ssid, password: $("wifiPass").value });
         $("wifiPass").value = ""; $("wifiForm").classList.add("hidden");
-        toast("Collegamento in corso. Se il Pi lascia l'hotspot, ricollegati al tuo Wi-Fi."); }
+        toast(`Collegamento a ${wifiTarget.ssid}... Se il telefono perde la pagina, collegalo alla ` +
+              "stessa rete e riaprila dal QR sullo schermo del Pi."); }
   catch (err) { toast(err.message); }
 };
 
@@ -292,7 +373,7 @@ $("rebootBtn").onclick = () => confirm("Riavviare il Raspberry?") &&
   post("/api/system/reboot").then(() => toast("Riavvio...")).catch((e) => toast(e.message));
 
 refresh();
-setInterval(refresh, 2000);
+setInterval(() => { if (!loading) refresh(); }, 2000);
 </script>
 </body>
 </html>
