@@ -82,6 +82,7 @@ class Controller:
         self.wifi_busy = False         # collegamento a un Wi-Fi chiesto dalla pagina in corso
         self.scan_lock = threading.Lock()
         self.last_scan = 0.0           # time.monotonic() dell'ultima ricerca dei PC nella rete
+        self.last_scan_full = False    # l'ultima ricerca ha provato anche tutti gli indirizzi
         self.last_scan_summary = None
         self.missing_since = None      # da quando il PC da usare non risponde (su questa rete)
         self.net = None                # (ssid, ip): se cambia, i PC trovati prima non valgono piu'
@@ -109,8 +110,11 @@ class Controller:
 
         Il PC e' quello usato l'ultima volta su questa rete, altrimenti quello scelto. Lo cerca per
         nome (mDNS), agli indirizzi dell'ultima ricerca nella rete e a quelli salvati da Moonlight,
-        controllando che risponda proprio lui (stesso UUID). Se non risponde, lo cerca in tutta la
-        rete (al massimo ogni SCAN_INTERVAL secondi): cosi' lo ritrova anche con un IP nuovo.
+        controllando che risponda proprio lui (stesso UUID). Se non risponde, lo cerca nella rete
+        (al massimo ogni SCAN_INTERVAL secondi), cosi' lo ritrova anche con un IP nuovo: su una rete
+        dove ha gia' usato un PC prova tutti gli indirizzi, su una rete nuova chiede solo ai PC che
+        si annunciano (mDNS), perche' in un hotel o in ufficio una scansione sembrerebbe sospetta;
+        la prova di tutti gli indirizzi li' parte solo dal pulsante della pagina.
         Su una rete dove non ha mai usato nessun PC, se quello scelto non c'e', passa a un altro
         PC gia' abbinato che risponde. Su una rete che ha gia' il suo PC lo aspetta: un PC diverso
         si sceglie dalla pagina (cosi' un riavvio del PC di casa non sposta lo schermo su un altro).
@@ -186,9 +190,11 @@ class Controller:
         elif others:
             hint = (f"In rete ci sono {', '.join(p['name'] for p in others[:3])}, già abbinati: "
                     "scegline uno dalla pagina di configurazione.")
-        elif self.state.get("pc_scan"):
-            nets = ", ".join(self.state.get("pc_scan")["networks"]) or "questa rete"
-            hint = f"Nessun PC con Apollo trovato in {nets}."
+        elif (scan := self.state.get("pc_scan")) and scan.get("full"):
+            hint = f"Nessun PC con Apollo trovato in {', '.join(scan['networks']) or 'questa rete'}."
+        elif scan:
+            hint = ("Nessun PC con Apollo si annuncia in questa rete: nella pagina di "
+                    "configurazione premi Cerca PC in rete per provare tutti gli indirizzi.")
         else:
             hint = None
         self.state.set(pc_hint=hint)
@@ -201,29 +207,34 @@ class Controller:
         if self.scan_lock.locked() or now - self.last_scan < interval:
             return False
         self.state.set(message=message)
-        self.discover_pcs()
+        # tutti gli indirizzi solo dove si e' gia' usato un PC; sulle reti nuove solo mDNS
+        self.discover_pcs(full=self.net_key in self.config["network_hosts"])
         return True
 
-    def discover_pcs(self):
-        """Cerca i PC con Apollo nelle reti del Pi (mDNS e porta 47989) e aggiorna lo stato."""
+    def discover_pcs(self, full=True):
+        """Cerca i PC con Apollo (mDNS e, con full, porta 47989 di ogni indirizzo); aggiorna lo stato.
+
+        full=True e' il pulsante della pagina: prova sempre tutti gli indirizzi."""
         with self.scan_lock:           # una ricerca alla volta: chi arriva dopo usa il risultato
-            if time.monotonic() - self.last_scan < 3:
+            if time.monotonic() - self.last_scan < 3 and (self.last_scan_full or not full):
                 return
             self.state.set(pc_scan=dict(self.state.get("pc_scan") or {"networks": [], "skipped": []},
                                         running=True))
             try:
-                r = discovery.discover()
+                r = discovery.discover(full=full)
             except Exception as e:     # la ricerca non deve mai fermare il kiosk
                 self.log(f"ricerca dei PC non riuscita: {e!r}")
                 r = {"pcs": [], "networks": [], "skipped": []}
             self.last_scan = time.monotonic()
+            self.last_scan_full = full
             self.state.set(pcs=r["pcs"], pc_scan={"running": False, "time": time.time(),
                                                   "networks": r["networks"],
-                                                  "skipped": r["skipped"]})
+                                                  "skipped": r["skipped"], "full": full})
             summary = ", ".join(f"{p['name']} {p['address']}" for p in r["pcs"]) or "nessun PC"
             if summary != self.last_scan_summary:
                 self.last_scan_summary = summary
-                self.log(f"ricerca dei PC in {', '.join(r['networks']) or 'nessuna rete'}: {summary}")
+                where = f"in {', '.join(r['networks']) or 'nessuna rete'}" if full else "(solo mDNS)"
+                self.log(f"ricerca dei PC {where}: {summary}")
 
     def choose_host(self, name):
         """PC scelto dalla pagina (o appena abbinato): da ora e' quello di questa rete."""
@@ -462,6 +473,7 @@ class Controller:
             self.net = (ssid, ip)
             self.net_key = ssid or (str(nets[0][2]) if nets else None)
             self.last_scan = 0.0
+            self.last_scan_full = False
             self.last_scan_summary = None
             self.missing_since = None
             self.state.set(pcs=[], pc_scan=None, pc_note=None, pc_hint=None)

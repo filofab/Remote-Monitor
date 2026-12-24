@@ -3,9 +3,11 @@
 Due strade in parallelo, poi una conferma:
 - mDNS: Apollo annuncia il servizio _nvstream._tcp, lo stesso che usa Moonlight. Lo si chiede ad
   Avahi via D-Bus;
-- scansione: un tentativo di connessione alla porta 47989 di ogni indirizzo delle reti locali,
-  fino a una /22. Serve quando la rete o Windows bloccano il multicast (reti per ospiti, rete
-  "Pubblica" in Windows): la regola del firewall di Apollo vale per tutti i profili;
+- scansione (solo con full=True): un tentativo di connessione alla porta 47989 di ogni indirizzo
+  delle reti locali, fino a una /22. Serve quando la rete o Windows bloccano il multicast (reti per
+  ospiti, rete "Pubblica" in Windows): la regola del firewall di Apollo vale per tutti i profili.
+  In una rete aziendale o di un hotel puo' sembrare una scansione sospetta: il controller la usa
+  in automatico solo sulle reti dove si e' gia' usato un PC, altrove solo dal pulsante della pagina;
 - conferma: ogni indirizzo trovato deve rispondere a /serverinfo, che da' nome, UUID e codec.
 """
 import errno
@@ -190,19 +192,19 @@ def _probe_all(addresses, timeout=4.0):
     return {futures[f]: f.result() for f in done if not f.exception() and f.result()}
 
 
-def discover():
-    """PC con Apollo raggiungibili dal Pi.
+def discover(full=True):
+    """PC con Apollo raggiungibili dal Pi: con full=False solo quelli che si annunciano (mDNS).
 
     Ritorna {"pcs": [{name, uuid, hevc, address, addresses}], "networks": reti scansionate,
-    "skipped": reti troppo grandi (solo mDNS)}. Un PC con piu' indirizzi (Wi-Fi e cavo) compare
-    una volta sola, con gli indirizzi nell'ordine delle interfacce del Pi.
+    "skipped": reti troppo grandi (solo mDNS), "full": full}. Un PC con piu' indirizzi (Wi-Fi e
+    cavo) compare una volta sola, con gli indirizzi nell'ordine delle interfacce del Pi.
     """
     nets = local_networks()
     from_mdns = []
     t = threading.Thread(target=lambda: from_mdns.extend(mdns_browse()), daemon=True)
     t.start()
     hosts, scanned, skipped = [], [], []
-    for _iface, ip, net in nets:
+    for _iface, ip, net in (nets if full else []):
         if net.num_addresses - 2 > MAX_SCAN_HOSTS:
             skipped.append(str(net))
             continue
@@ -228,4 +230,4 @@ def discover():
     for pc in pcs.values():
         pc["address"] = pc["addresses"][0]
     return {"pcs": sorted(pcs.values(), key=lambda p: p["name"].lower()),
-            "networks": scanned, "skipped": skipped}
+            "networks": scanned, "skipped": skipped, "full": full}

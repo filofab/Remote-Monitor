@@ -251,7 +251,15 @@ function renderPcs() {
   let info;
   if (busy) info = "Cerco i PC con Apollo nella rete del Pi: bastano pochi secondi.";
   else if (!scan) info = "Premi Cerca per vedere i PC con Apollo nella rete del Pi.";
-  else {
+  else if (!scan.full) {
+    // ricerca automatica su una rete nuova: solo mDNS, la prova di tutti gli indirizzi la fa il pulsante
+    const when = new Date(scan.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    info = pcs.length
+      ? `Ricerca automatica delle ${when}: solo i PC che si annunciano (mDNS). Premi Cerca per provare ` +
+        "tutti gli indirizzi della rete."
+      : `La ricerca automatica delle ${when} non ha trovato PC che si annunciano (mDNS). Su una rete nuova ` +
+        "il Pi non prova da solo tutti gli indirizzi: premi Cerca PC in rete.";
+  } else {
     const where = scan.networks.length ? scan.networks.join(", ") : "nessuna rete";
     const when = new Date(scan.time * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
     info = pcs.length ? `Ricerca delle ${when} in ${where}.`

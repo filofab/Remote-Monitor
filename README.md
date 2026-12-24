@@ -22,7 +22,10 @@ decodifica 2 ms per frame, Moonlight al 5-13% di un core.
 3. Appena il PC risponde, parte lo stream dell'app **Virtual Display** di Apollo. Se la connessione
    cade, o il PC si spegne e si riaccende, riprova da solo.
 4. Se il PC ha cambiato indirizzo o rete, il Pi lo ritrova da solo: lo cerca per nome (mDNS) e,
-   se non risponde, in tutta la rete, riconoscendolo dall'identificativo di Apollo.
+   se non risponde, nella rete, riconoscendolo dall'identificativo di Apollo. Sulle reti dove hai
+   già usato un PC prova tutti gli indirizzi; su una rete nuova (hotel, ufficio) chiede solo ai PC
+   che si annunciano, perché provare ogni indirizzo lì sembrerebbe una scansione sospetta. La prova
+   di tutti gli indirizzi parte quando premi *Cerca PC in rete*.
 5. Il Pi ricorda quale PC usi su ogni rete Wi-Fi (casa, ufficio...). Su una rete nuova, se il PC
    scelto non c'è, passa da solo a un altro PC già abbinato. Su una rete dove ha già un PC lo
    aspetta: un PC diverso si sceglie dalla pagina.
@@ -123,8 +126,8 @@ systemctl --user enable --now claude-pi5.service
   ripresenta, il log mostra le righe `moonlight> ...` con l'errore vero.
 - **Il Pi non trova il PC**: nella pagina premi *Cerca PC in rete*. Se non compare niente, il PC
   è spento, è su un'altra rete o Apollo non è avviato. Anche le reti per ospiti spesso isolano i
-  dispositivi tra loro. Il Pi prova la porta 47989 di tutti gli indirizzi della rete (fino a una
-  /22): funziona anche quando Windows considera la rete "Pubblica" e blocca mDNS, purché la regola
+  dispositivi tra loro. Il pulsante prova la porta 47989 di tutti gli indirizzi della rete (fino a
+  una /22): funziona anche quando Windows considera la rete "Pubblica" e blocca mDNS, purché la regola
   del firewall di Apollo valga su tutti i profili (è così con l'installazione standard, e
   `installa-apollo-nuovo-pc.ps1 -SoloVerifica` lo controlla). Controlli da fare sul PC:
   [`windows/README.md`](windows/README.md#il-pi-non-trova-il-pc).

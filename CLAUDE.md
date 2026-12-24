@@ -12,8 +12,9 @@ Al boot parte un kiosk senza GNOME: `cage` (compositor Wayland a finestra unica)
 3. appena il PC scelto risponde, avvia Moonlight a tutto schermo sull'app **"Virtual Display"**
    di Apollo e riprova da solo se la connessione cade o se il PC si riaccende;
 4. il PC si cerca per nome (mDNS), agli indirizzi dell'ultima ricerca e a quelli salvati da
-   Moonlight, controllando che l'UUID sia il suo; se non risponde, il Pi lo cerca in tutta la rete
-   (`app/discovery.py`). Per ogni rete Wi-Fi ricorda il PC usato (`network_hosts` in config.json):
+   Moonlight, controllando che l'UUID sia il suo; se non risponde, il Pi lo cerca nella rete
+   (`app/discovery.py`): provando tutti gli indirizzi solo sulle reti dove ha già usato un PC, solo
+   mDNS sulle reti nuove. Per ogni rete Wi-Fi ricorda il PC usato (`network_hosts` in config.json):
    su una rete senza PC ricordato, se quello scelto non c'è, passa a un altro PC già abbinato
    presente; su una rete che ha già il suo PC lo aspetta (un altro si sceglie dalla pagina);
 5. se l'utente chiude lo stream (Ctrl+Alt+Shift+Q) non riparte finché non preme Riconnetti
@@ -98,10 +99,14 @@ Wi-Fi, passaggio a GNOME, riavvio.
   ultime righe (`moonlight> ...`).
 - **Ricerca dei PC** (`app/discovery.py`): parte da sola quando il PC da usare non risponde
   (ogni 45 s, ogni 3 minuti se manca da oltre 10 minuti) e dal pulsante della pagina; su una rete
-  nuova riparte subito. In Avahi `ServiceBrowserPrepare` sta sull'interfaccia `Server2`: si usa
-  `ServiceBrowserNew` su `Server`, iscrivendosi ai segnali prima di creare il browser, e i segnali
-  si leggono in un `GLib.MainContext` del thread (non in quello di GTK). La scansione TCP serve
-  quando il multicast è bloccato (reti per ospiti, Windows con rete "Pubblica").
+  nuova riparte subito. In automatico prova tutti gli indirizzi (`full=True`) solo sulle reti in
+  `network_hosts`; sulle altre solo mDNS, perché in un hotel o in ufficio una scansione sembrerebbe
+  sospetta (osservazione di Paolo, 25/12/2026). Il pulsante della pagina fa sempre la ricerca
+  completa, anche subito dopo una automatica. In Avahi `ServiceBrowserPrepare` sta
+  sull'interfaccia `Server2`: si usa `ServiceBrowserNew` su `Server`, iscrivendosi ai segnali
+  prima di creare il browser, e i segnali si leggono in un `GLib.MainContext` del thread (non in
+  quello di GTK). La scansione TCP serve quando il multicast è bloccato (reti per ospiti, Windows
+  con rete "Pubblica").
   `find_host` accetta un indirizzo solo se `/serverinfo` ha l'UUID salvato da Moonlight.
 - **Collegamento Wi-Fi dalla pagina**: fino al 24/12/2026 la modalità restava "connecting_wifi"
   anche a collegamento riuscito, e il ciclo principale (che controllava la modalità) non cercava
@@ -156,6 +161,7 @@ fuori dal repo.
 - Accesso solo con il PIN a schermo; POST richiedono l'intestazione `X-PI5: 1` e il cookie
   SameSite=Strict; blocco di 60 s dopo 5 PIN sbagliati.
 - La ricerca dei PC prova solo la porta 47989 delle reti locali (al massimo una /22), una ricerca
-  alla volta. Nomi e indirizzi arrivano dalla rete: nella pagina solo `textContent`, sullo schermo
+  alla volta; in automatico solo sulle reti dove si è già usato un PC, altrove solo dal pulsante.
+  Nomi e indirizzi arrivano dalla rete: nella pagina solo `textContent`, sullo schermo
   solo testo semplice o markup con escape. "Usa" accetta solo l'UUID di un PC già abbinato.
 - La regola polkit permette all'utente solo di avviare `pi5-kiosk.service` e `pi5-desktop.service`.
