@@ -140,6 +140,9 @@ systemctl --user enable --now claude-pi5.service
 - **La sessione Claude "PI5" risulta offline**: `claude remote-control` al primo avvio chiede la
   "Spawn mode" e resta fermo in attesa. Il servizio passa già `--spawn=same-dir`; su un'installazione
   vecchia: `tmux send-keys -t pi5 1 Enter`.
+- **Dopo un riavvio del kiosk lo stream impiegava un minuto e mezzo a partire**: il portale GTK
+  di sistema, interrogato da Moonlight, moriva con la vecchia sessione e restava bloccato. Il
+  kiosk ora lo rimette in piedi all'avvio (`realign_portal()` in `app/main.py`).
 - **cage 0.2.1**: la schermata non deve chiamare `fullscreen()` (crash di cage) e Moonlight va
   avviato in modalità `borderless`; con `fullscreen` perde la decodifica hardware.
 - **GPU dedicata NVIDIA su un portatile Intel + NVIDIA**: in una prova reale Apollo non è riuscito a

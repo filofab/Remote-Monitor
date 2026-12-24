@@ -1,5 +1,7 @@
 """PI5: il Raspberry come secondo schermo del PC (avviato da cage nel kiosk)."""
 import ctypes
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -72,8 +74,30 @@ def drop_ambient_caps():
         log(f"impossibile togliere le capability ambient: {e}")
 
 
+def realign_portal():
+    """Riporta il portale GTK, che Moonlight (Flatpak) interroga all'avvio, sul display di questo cage.
+
+    Il portale e' un client Wayland del cage: quando il kiosk riparte muore con lui e, se viene
+    riattivato prima che esista il nuovo display, resta "failed" ("cannot open display"). Allora le
+    prime chiamate di Moonlight al portale aspettano i timeout D-Bus da 25 s: il 24/12/2026 il video
+    e' arrivato dopo 88 s invece di 20. Solo nel kiosk: dentro GNOME il portale e' quello di GNOME.
+    """
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not display or os.environ.get("XDG_CURRENT_DESKTOP"):
+        return
+    unit = "xdg-desktop-portal-gtk.service"
+    for args in (["set-environment", f"WAYLAND_DISPLAY={display}"], ["reset-failed", unit],
+                 ["start", unit]):
+        try:
+            subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log(f"portale non riavviato: {e}")
+            return
+
+
 def main():
     drop_ambient_caps()
+    realign_portal()                # prima che il controller avvii Moonlight
     config = Config()
     state = State()
     log(f"avvio; PIN della pagina: {state.web_pin}")

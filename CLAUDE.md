@@ -81,6 +81,13 @@ Wi-Fi, passaggio a GNOME, riavvio.
 - Moonlight parte in un proprio gruppo di processi e il kiosk termina l'intero gruppo: il SIGTERM
   al solo `flatpak run` lasciava vivi `bwrap` e `moonlight`, e lo stream successivo trovava decoder
   e schermo occupati (due stream verso il PC).
+- **Portale GTK al riavvio del kiosk**: Moonlight (Flatpak) all'avvio interroga
+  `xdg-desktop-portal`, che usa `xdg-desktop-portal-gtk`, un client Wayland del cage. Quando il
+  kiosk riparte il portale muore con il vecchio cage e, se viene riattivato prima che esista il
+  nuovo display, resta "failed" ("cannot open display"): le prime chiamate di Moonlight aspettano
+  i timeout D-Bus da 25 s (24/12/2026: video dopo 88 s invece di 20). `realign_portal()` in
+  `app/main.py`, prima del controller, imposta `WAYLAND_DISPLAY` nel systemd utente e fa
+  `reset-failed` + `start` del portale. All'avvio del Pi il problema non c'è.
 - Moonlight scrive "Quit event received" sia quando l'utente chiude sia quando il kiosk lo
   termina (SIGTERM): il controller distingue con `killed_by_us`.
 - **Capability ambient**: pam_systemd dà alla sessione del kiosk CAP_WAKE_ALARM nell'insieme ambient,
