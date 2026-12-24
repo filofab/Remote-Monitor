@@ -88,7 +88,10 @@ Wi-Fi, passaggio a GNOME, riavvio.
   nuovo display, resta "failed" ("cannot open display"): le prime chiamate di Moonlight aspettano
   i timeout D-Bus da 25 s (24/12/2026: video dopo 88 s invece di 20). `realign_portal()` in
   `app/main.py`, prima del controller, imposta `WAYLAND_DISPLAY` nel systemd utente e fa
-  `reset-failed` + `start` del portale. All'avvio del Pi il problema non c'è.
+  `reset-failed` + `start` del portale. All'avvio del Pi il problema non c'è. Anche GTK
+  interroga il portale quando si inizializza, e una volta (25/12/2026) l'avvio del kiosk è rimasto
+  fermo 24 s su quella chiamata: `main.py` imposta `GDK_DEBUG=no-portals` prima di importare Gtk,
+  visto che alla schermata i portali non servono.
 - Moonlight scrive "Quit event received" sia quando l'utente chiude sia quando il kiosk lo
   termina (SIGTERM): il controller distingue con `killed_by_us`.
 - **Capability ambient**: pam_systemd dà alla sessione del kiosk CAP_WAKE_ALARM nell'insieme ambient,

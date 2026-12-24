@@ -6,6 +6,11 @@ import sys
 import threading
 import time
 
+# La schermata non usa i portali, e GTK all'avvio li interroga: dopo un riavvio del kiosk, con il
+# portale ancora bloccato, quella chiamata ha fermato l'avvio per 24 s (25/12/2026). Va impostato
+# prima di importare Gtk. Moonlight invece li usa: per lui c'e' realign_portal().
+os.environ["GDK_DEBUG"] = ",".join(filter(None, [os.environ.get("GDK_DEBUG"), "no-portals"]))
+
 import gi
 
 gi.require_version("Gtk", "4.0")

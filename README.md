@@ -147,7 +147,8 @@ systemctl --user enable --now claude-pi5.service
   vecchia: `tmux send-keys -t pi5 1 Enter`.
 - **Dopo un riavvio del kiosk lo stream impiegava un minuto e mezzo a partire**: il portale GTK
   di sistema, interrogato da Moonlight, moriva con la vecchia sessione e restava bloccato. Il
-  kiosk ora lo rimette in piedi all'avvio (`realign_portal()` in `app/main.py`).
+  kiosk ora lo rimette in piedi all'avvio (`realign_portal()` in `app/main.py`), e la schermata
+  del kiosk non lo usa più (`GDK_DEBUG=no-portals`).
 - **cage 0.2.1**: la schermata non deve chiamare `fullscreen()` (crash di cage) e Moonlight va
   avviato in modalità `borderless`; con `fullscreen` perde la decodifica hardware.
 - **GPU dedicata NVIDIA su un portatile Intel + NVIDIA**: in una prova reale Apollo non è riuscito a
